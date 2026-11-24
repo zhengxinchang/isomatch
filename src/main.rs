@@ -154,6 +154,16 @@ pub struct MergeArgs {
     pub chop: bool,
 
     #[clap(
+
+        long = "src-gene-id",
+        help_heading = "Output",
+        action = ArgAction::SetTrue,
+        help = "Set gene_id to the deduplicated, comma-separated source gene IDs of each merged transcript instead of ISOMG_{n}, and keep ISOMG_{n} in the ISOM_GENE_ID attribute. Useful when merging reference annotations to preserve the original gene IDs."
+    )]
+    pub use_src_gene_id: bool,
+
+
+    #[clap(
         short = 'r',
         long = "ref-fa",
         help_heading = "Auto Indexing",

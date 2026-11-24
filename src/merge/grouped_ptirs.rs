@@ -506,7 +506,6 @@ impl GroupedPTIR {
             return Ok(());
         }
 
-        let gene_id = format!("ISOMG_{}", self.gene_id);
         let tx_id = format!("ISOMT_{}", self.tx_id);
         let exons = self.exons_from_repr();
         let tx_type_members = self
@@ -515,6 +514,18 @@ impl GroupedPTIR {
             .chain(self.no_all_canonical_ptir_list.iter())
             .map(|entry| &super_cluster[entry.super_idx])
             .collect::<Vec<_>>();
+
+        let gene_id = if args.use_src_gene_id {
+            let mut src_gene_ids = tx_type_members
+                .iter()
+                .map(|ptir| ptir.source_geneid.as_str())
+                .collect::<Vec<_>>();
+            src_gene_ids.sort_unstable();
+            src_gene_ids.dedup();
+            src_gene_ids.join(",")
+        } else {
+            format!("ISOMG_{}", self.gene_id)
+        };
 
         let strand = char::from(self.strand);
 
@@ -528,6 +539,11 @@ impl GroupedPTIR {
         gtf_bufwriter.write_all(gene_id.as_bytes())?;
         gtf_bufwriter.write_all(b"\"; transcript_id \"")?;
         gtf_bufwriter.write_all(tx_id.as_bytes())?;
+
+        if args.use_src_gene_id {
+            gtf_bufwriter.write_all(b"\"; ISOM_GENE_ID \"")?;
+            write!(gtf_bufwriter, "ISOMG_{}", self.gene_id)?;
+        }
 
         let isom_exons = self.n_exon.to_string();
         gtf_bufwriter.write_all(b"\"; ISOM_EXONS \"")?;
@@ -1087,5 +1103,80 @@ mod tests {
         let diffs = junction_diffs(&[(105, 210)], &[(100, 200)]).unwrap();
 
         assert_eq!(diffs, vec![(1, -5, -10)]);
+    }
+
+    #[test]
+    fn src_gene_id_writes_deduplicated_source_gene_ids() {
+        use crate::{Cli, Commands, merge::policy::merge_tx_cluster};
+        use clap::Parser;
+        use libgtf::index::TxBoundary;
+
+        let cli_args = ["isomatch", "merge", "-r", "ref.fa", "-o", "merged", "input.gtf"];
+        let transcripts: Vec<PTIR> = ["geneB", "geneA", "geneB"]
+            .into_iter()
+            .enumerate()
+            .map(|(idx, gene_id)| PTIR {
+                tx_boundary: TxBoundary::new(100, 800, Strand::Plus),
+                start: 100,
+                end: 800,
+                strand: Strand::Plus,
+                n_exons: 3,
+                refhash: 0,
+                seqhash: None,
+                junction_vec: Some(vec![(200, 300), (500, 600)]),
+                splice_site_vec: None,
+                tx_type: TxType::ALLC,
+                source_file_id: idx,
+                source_txid: format!("tx{idx}"),
+                source_geneid: gene_id.to_string(),
+            })
+            .collect();
+        let input_file_names = vec![b"a.gtf".to_vec(), b"b.gtf".to_vec(), b"c.gtf".to_vec()];
+
+        let write_gtf = |extra_args: &[&str]| {
+            let Commands::Merge(args) =
+                Cli::try_parse_from(cli_args.iter().chain(extra_args.iter()))
+                    .unwrap()
+                    .command
+            else {
+                panic!("expected merge arguments");
+            };
+            let mut groups = merge_tx_cluster(
+                "chr1",
+                3,
+                Strand::Plus,
+                &vec![0, 1, 2],
+                &transcripts,
+                &args,
+                &None,
+                &None,
+            )
+            .unwrap();
+            assert_eq!(groups.len(), 1);
+            groups[0].update_gene_id(7);
+            let mut gtf = Vec::new();
+            groups[0]
+                .write_gtf_block(
+                    "chr1",
+                    &transcripts,
+                    &mut gtf,
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                    &input_file_names,
+                    &args,
+                    &mut MergeStats::default(),
+                )
+                .unwrap();
+            String::from_utf8(gtf).unwrap()
+        };
+
+        let gtf = write_gtf(&[]);
+        assert!(gtf.contains("gene_id \"ISOMG_7\""));
+        assert!(!gtf.contains("ISOM_GENE_ID"));
+
+        let gtf = write_gtf(&["--src-gene-id"]);
+        assert!(!gtf.contains("gene_id \"ISOMG_7\""));
+        assert_eq!(gtf.matches("gene_id \"geneA,geneB\"").count(), 4);
+        assert_eq!(gtf.matches("ISOM_GENE_ID \"ISOMG_7\"").count(), 1);
     }
 }

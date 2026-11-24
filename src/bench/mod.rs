@@ -305,6 +305,7 @@ fn bench_merge_args(
         inputs,
         out,
         chop: false,
+        use_src_gene_id: false,
         ref_fa: args.ref_fa.clone(),
         skip_missing_ref_chr: args.skip_missing_ref_chr,
         ignore_canonical: true,
