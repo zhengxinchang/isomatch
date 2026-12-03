@@ -4,7 +4,7 @@ resolver = "3"
 
 [package]
 name = "isomatch"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 
 [dependencies]
@@ -21,4 +21,4 @@ rustc-hash = "2.1.2"
 flate2 = "1.1.5"
 rust-lapper = "1.2.0"
 num-format = "0.4.4"
-libgtf = { git = "https://github.com/zhengxinchang/libgtf.git", rev = "01f9b91eb3c7dbdd6c9f7fb2ed3120e4ea0e1199" }
+libgtf = { git = "https://github.com/zhengxinchang/libgtf.git", rev = "b5b3cf6ca58c9754189573ab1804e0c750f0e6e8" }

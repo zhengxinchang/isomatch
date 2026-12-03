@@ -162,7 +162,6 @@ pub struct MergeArgs {
     )]
     pub use_src_gene_id: bool,
 
-
     #[clap(
         short = 'r',
         long = "ref-fa",

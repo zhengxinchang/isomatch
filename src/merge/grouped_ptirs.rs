@@ -1111,7 +1111,15 @@ mod tests {
         use clap::Parser;
         use libgtf::index::TxBoundary;
 
-        let cli_args = ["isomatch", "merge", "-r", "ref.fa", "-o", "merged", "input.gtf"];
+        let cli_args = [
+            "isomatch",
+            "merge",
+            "-r",
+            "ref.fa",
+            "-o",
+            "merged",
+            "input.gtf",
+        ];
         let transcripts: Vec<PTIR> = ["geneB", "geneA", "geneB"]
             .into_iter()
             .enumerate()

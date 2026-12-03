@@ -4,12 +4,10 @@
 
 **Why use IsoMatch?**
 
-1. Provides complete, end-to-end provenance tracking throughout transcript merging.
-2. Supports fully configurable splice-junction, TSS, and TES matching.
-3. Uses sequence information to prioritize canonical splice sites.
-4. Processes thousands of samples in a single run with minimal time and memory.
-5. Integrates `merge` and `classify` (similar functionality as SQANTI3 QC) for population-scale transcript interpretation.
-6. Includes `bench` for explicit transcript matching evaluation (TP/FP/FN, precision, recall, F1).
+1. Track source samples throughout transcript merging and classification, linking sample support to structural classification.
+2. Run much faster and use less memory than existing tools, scaling to thousands of samples.
+3. Explicitly control splice-junction, TSS, and TES matching without absorbing shorter transcripts into longer ones.
+4. Evaluate transcript sets against ground truth using the F1 score.
 
 Check out the [examples](docs/examples.md) for usage scenarios.
 
