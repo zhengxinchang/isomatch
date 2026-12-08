@@ -2,7 +2,7 @@ use crate::IndexArgs;
 use crate::constants::ISOM_GTF_SCHEMA;
 use crate::core::ptir::PTIR;
 use crate::index::run_index;
-use crate::merge::grouped_ptirs::GroupedPTIR;
+use crate::merge::grouped_ptirs::{GroupedPTIR, write_gene_block};
 use crate::merge::policy::MergePolicyUsed;
 use crate::merge::policy::merge_tx_cluster;
 use crate::region::{RegionDb, RegionType};
@@ -394,10 +394,31 @@ pub fn process_super_cluster(
 
     assign_global_ids(&mut all_grouped_ptirs, global_gene_id, global_tx_id, args);
 
-    for grpptir in all_grouped_ptirs {
-        stats.observe_merged_tx(&grpptir);
-        grpptir.write_gtf_block(
+    // order genes by (strand, gene span), keeping transcripts of one gene contiguous
+    let mut gene_spans: FxHashMap<u32, (u32, u32)> = FxHashMap::default();
+    for grp in &all_grouped_ptirs {
+        let span = gene_spans
+            .entry(grp.gene_id())
+            .or_insert((grp.start(), grp.end()));
+        span.0 = span.0.min(grp.start());
+        span.1 = span.1.max(grp.end());
+    }
+    all_grouped_ptirs.sort_by_key(|grp| {
+        let (gene_start, gene_end) = gene_spans[&grp.gene_id()];
+        (
+            grp.strand(),
+            gene_start,
+            gene_end,
+            grp.gene_id(),
+            grp.start(),
+            grp.end(),
+        )
+    });
+
+    for gene_grps in all_grouped_ptirs.chunk_by(|left, right| left.gene_id() == right.gene_id()) {
+        write_gene_block(
             chrom_name,
+            gene_grps,
             super_cluster,
             bufwriter,
             track_bufwriter,
@@ -513,9 +534,14 @@ pub fn add_output_header(bufwriter: &mut dyn Write, args: &MergeArgs) -> AnyResu
     if args.use_src_gene_id {
         writeln!(
             bufwriter,
-            "##ISOM <FORMAT> ID=\"ISOM_GENE_ID\"; Description=\"isomatch merged gene ID (ISOMG_{{n}}); gene_id holds the deduplicated, comma-separated source gene IDs when merge --src-gene-id is used\";"
+            "##ISOM <FORMAT> ID=\"ISOM_GENE_ID\"; Description=\"isomatch merged gene ID (ISOMG_{{n}}); gene_id holds the deduplicated, comma-separated source gene IDs of all transcripts in the gene when merge --src-gene-id is used\";"
         )?;
     }
+
+    writeln!(
+        bufwriter,
+        "##ISOM <FORMAT> ID=\"ISOM_TX_CNT\"; Description=\"number of merged transcripts in this gene; written on gene lines only\";"
+    )?;
 
     writeln!(
         bufwriter,

@@ -321,7 +321,7 @@ For a run with `-o <prefix>`, five files are written:
 
 Use `--chop` to omit `ISOM_SRC` from `<prefix>.merged.gtf.gz` and reduce GTF size. The track TSV is still written, but the merged GTF cannot be used with `isomatch tools revert`.
 
-Use `--src-gene-id` to set `gene_id` to the deduplicated, comma-separated source gene IDs of each merged transcript instead of `ISOMG_{n}`; the isomatch gene ID is kept in the `ISOM_GENE_ID` attribute. This is useful when merging reference annotations to preserve the original gene IDs. The `merged_gene_id` columns in the track and present/absent TSVs follow the GTF `gene_id`.
+Use `--src-gene-id` to set `gene_id` to the deduplicated, comma-separated source gene IDs of all merged transcripts in the gene instead of `ISOMG_{n}`; all transcripts of one gene share this `gene_id`; the isomatch gene ID is kept in the `ISOM_GENE_ID` attribute. This is useful when merging reference annotations to preserve the original gene IDs. Because isomatch groups genes by transcript structure, transcripts of one source gene can end up in more than one isomatch gene; in this mode, different `gene` lines may therefore share the same `gene_id`. Use `ISOM_GENE_ID` as the unique gene key. The `merged_gene_id` columns in the track and present/absent TSVs follow the GTF `gene_id`.
 
 In `<prefix>.merged_info.json`, `*_pct` values are percentages on a 0-100 scale rounded to four decimal places. `sample_cnt_per_merged_tx` reports the number of merged transcripts for each distinct sample count.
 
@@ -329,11 +329,13 @@ In `<prefix>.merged_info.json`, `*_pct` values are percentages on a 0-100 scale 
 
 ## Output GTF Format
 
+Each merged gene starts with a `gene` line spanning all of its merged transcripts, followed by the `transcript` and `exon` lines of those transcripts. The `gene` line carries `gene_id`, `ISOM_TX_CNT` (number of merged transcripts in the gene), and `ISOM_GENE_ID` when `merge --src-gene-id` is used.
+
 Each merged transcript record in the output GTF includes the following extra attributes on the `transcript` line:
 
 | Attribute | Description |
 |-----------|-------------|
-| `ISOM_GENE_ID` | isomatch merged gene ID (`ISOMG_{n}`); written only when `merge --src-gene-id` is used |
+| `ISOM_GENE_ID` | isomatch merged gene ID (`ISOMG_{n}`), unique per gene; written on `gene` and `transcript` lines only when `merge --src-gene-id` is used |
 | `ISOM_EXONS` | Number of exons |
 | `ISOM_COUNT` | Number of source transcripts merged into this record |
 | `ISOM_SAMPLE_CNT` | Number of input samples represented in this record |
@@ -354,7 +356,7 @@ Policy values for all policy fields: `major`, `longer`, `shorter`, `guide_defini
 | Column | Description |
 |--------|-------------|
 | `merged_tx_id` | Merged transcript ID (`ISOMT_{n}`) |
-| `merged_gene_id` | Merged gene ID (`ISOMG_{n}`); source gene IDs when `merge --src-gene-id` is used |
+| `merged_gene_id` | Merged gene ID (`ISOMG_{n}`); source gene IDs of all transcripts in the gene when `merge --src-gene-id` is used |
 | `merged_start` | Merged transcript left genomic boundary |
 | `merged_end` | Merged transcript right genomic boundary |
 | `merged_strand` | Strand (`+`, `-`, or `.`) |

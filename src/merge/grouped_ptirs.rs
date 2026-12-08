@@ -486,10 +486,18 @@ impl GroupedPTIR {
         exons
     }
 
+    fn source_gene_ids<'a>(&self, super_cluster: &'a [PTIR]) -> impl Iterator<Item = &'a str> {
+        self.all_canonical_ptir_list
+            .iter()
+            .chain(self.no_all_canonical_ptir_list.iter())
+            .map(|entry| super_cluster[entry.super_idx].source_geneid.as_str())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn write_gtf_block(
         &self,
         chrom_name: &str,
+        gene_id: &str,
         super_cluster: &[PTIR],
         gtf_bufwriter: &mut dyn Write,
         track_bufwriter: &mut dyn Write,
@@ -514,18 +522,6 @@ impl GroupedPTIR {
             .chain(self.no_all_canonical_ptir_list.iter())
             .map(|entry| &super_cluster[entry.super_idx])
             .collect::<Vec<_>>();
-
-        let gene_id = if args.use_src_gene_id {
-            let mut src_gene_ids = tx_type_members
-                .iter()
-                .map(|ptir| ptir.source_geneid.as_str())
-                .collect::<Vec<_>>();
-            src_gene_ids.sort_unstable();
-            src_gene_ids.dedup();
-            src_gene_ids.join(",")
-        } else {
-            format!("ISOMG_{}", self.gene_id)
-        };
 
         let strand = char::from(self.strand);
 
@@ -742,6 +738,82 @@ impl GroupedPTIR {
     pub fn update_gene_id(&mut self, gene_id: u32) {
         self.gene_id = gene_id
     }
+}
+
+/// Write one gene line followed by the GTF blocks of all merged transcripts in that gene.
+#[allow(clippy::too_many_arguments)]
+pub fn write_gene_block(
+    chrom_name: &str,
+    gene_grps: &[GroupedPTIR],
+    super_cluster: &[PTIR],
+    gtf_bufwriter: &mut dyn Write,
+    track_bufwriter: &mut dyn Write,
+    present_absent_writer: &mut dyn Write,
+    input_file_names: &[Vec<u8>],
+    args: &MergeArgs,
+    stats: &mut MergeStats,
+) -> Result<(), MergeError> {
+    let Some(first) = gene_grps.first() else {
+        return Ok(());
+    };
+    debug_assert!(
+        first.gene_id() != 0,
+        "gene ID must be assigned before GTF export"
+    );
+    debug_assert!(
+        gene_grps
+            .iter()
+            .all(|grp| grp.gene_id() == first.gene_id() && grp.strand() == first.strand()),
+        "gene block must hold transcripts of one gene"
+    );
+
+    let gene_id = if args.use_src_gene_id {
+        let mut src_gene_ids = gene_grps
+            .iter()
+            .flat_map(|grp| grp.source_gene_ids(super_cluster))
+            .collect::<Vec<_>>();
+        src_gene_ids.sort_unstable();
+        src_gene_ids.dedup();
+        src_gene_ids.join(",")
+    } else {
+        format!("ISOMG_{}", first.gene_id())
+    };
+    let (start, end) = gene_grps
+        .iter()
+        .fold((first.start(), first.end()), |(start, end), grp| {
+            (start.min(grp.start()), end.max(grp.end()))
+        });
+    let strand = char::from(first.strand());
+
+    write!(
+        gtf_bufwriter,
+        "{chrom_name}\tisomatch\tgene\t{start}\t{end}\t.\t{strand}\t.\tgene_id \"{gene_id}\"; "
+    )?;
+    if args.use_src_gene_id {
+        write!(
+            gtf_bufwriter,
+            "ISOM_GENE_ID \"ISOMG_{}\"; ",
+            first.gene_id()
+        )?;
+    }
+    writeln!(gtf_bufwriter, "ISOM_TX_CNT \"{}\";", gene_grps.len())?;
+
+    for grp in gene_grps {
+        stats.observe_merged_tx(grp);
+        grp.write_gtf_block(
+            chrom_name,
+            &gene_id,
+            super_cluster,
+            gtf_bufwriter,
+            track_bufwriter,
+            present_absent_writer,
+            input_file_names,
+            args,
+            stats,
+        )?;
+    }
+
+    Ok(())
 }
 
 impl std::fmt::Display for GroupedPTIR {
@@ -1105,11 +1177,9 @@ mod tests {
         assert_eq!(diffs, vec![(1, -5, -10)]);
     }
 
-    #[test]
-    fn src_gene_id_writes_deduplicated_source_gene_ids() {
-        use crate::{Cli, Commands, merge::policy::merge_tx_cluster};
+    fn test_merge_args(extra_args: &[&str]) -> MergeArgs {
+        use crate::{Cli, Commands};
         use clap::Parser;
-        use libgtf::index::TxBoundary;
 
         let cli_args = [
             "isomatch",
@@ -1120,71 +1190,128 @@ mod tests {
             "merged",
             "input.gtf",
         ];
+        let Commands::Merge(args) = Cli::try_parse_from(cli_args.iter().chain(extra_args.iter()))
+            .unwrap()
+            .command
+        else {
+            panic!("expected merge arguments");
+        };
+        args
+    }
+
+    fn test_ptir(
+        idx: usize,
+        gene_id: &str,
+        start: u32,
+        end: u32,
+        junctions: Vec<(u32, u32)>,
+    ) -> PTIR {
+        use libgtf::index::TxBoundary;
+
+        PTIR {
+            tx_boundary: TxBoundary::new(start, end, Strand::Plus),
+            start,
+            end,
+            strand: Strand::Plus,
+            n_exons: junctions.len() as u16 + 1,
+            refhash: 0,
+            seqhash: None,
+            junction_vec: Some(junctions),
+            splice_site_vec: None,
+            tx_type: TxType::ALLC,
+            source_file_id: idx,
+            source_txid: format!("tx{idx}"),
+            source_geneid: gene_id.to_string(),
+        }
+    }
+
+    /// Merge all transcripts as one 3-exon plus-strand cluster, put every group in gene 7,
+    /// and return the written GTF.
+    fn write_test_gene(transcripts: &[PTIR], n_groups: usize, extra_args: &[&str]) -> String {
+        use crate::merge::policy::merge_tx_cluster;
+
+        let args = test_merge_args(extra_args);
+        let input_file_names = vec![b"a.gtf".to_vec(), b"b.gtf".to_vec(), b"c.gtf".to_vec()];
+        let mut groups = merge_tx_cluster(
+            "chr1",
+            3,
+            Strand::Plus,
+            &(0..transcripts.len()).collect(),
+            transcripts,
+            &args,
+            &None,
+            &None,
+        )
+        .unwrap();
+        assert_eq!(groups.len(), n_groups);
+        groups.iter_mut().for_each(|grp| grp.update_gene_id(7));
+
+        let mut gtf = Vec::new();
+        write_gene_block(
+            "chr1",
+            &groups,
+            transcripts,
+            &mut gtf,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &input_file_names,
+            &args,
+            &mut MergeStats::default(),
+        )
+        .unwrap();
+        String::from_utf8(gtf).unwrap()
+    }
+
+    #[test]
+    fn src_gene_id_writes_deduplicated_source_gene_ids() {
         let transcripts: Vec<PTIR> = ["geneB", "geneA", "geneB"]
             .into_iter()
             .enumerate()
-            .map(|(idx, gene_id)| PTIR {
-                tx_boundary: TxBoundary::new(100, 800, Strand::Plus),
-                start: 100,
-                end: 800,
-                strand: Strand::Plus,
-                n_exons: 3,
-                refhash: 0,
-                seqhash: None,
-                junction_vec: Some(vec![(200, 300), (500, 600)]),
-                splice_site_vec: None,
-                tx_type: TxType::ALLC,
-                source_file_id: idx,
-                source_txid: format!("tx{idx}"),
-                source_geneid: gene_id.to_string(),
-            })
+            .map(|(idx, gene_id)| test_ptir(idx, gene_id, 100, 800, vec![(200, 300), (500, 600)]))
             .collect();
-        let input_file_names = vec![b"a.gtf".to_vec(), b"b.gtf".to_vec(), b"c.gtf".to_vec()];
 
-        let write_gtf = |extra_args: &[&str]| {
-            let Commands::Merge(args) =
-                Cli::try_parse_from(cli_args.iter().chain(extra_args.iter()))
-                    .unwrap()
-                    .command
-            else {
-                panic!("expected merge arguments");
-            };
-            let mut groups = merge_tx_cluster(
-                "chr1",
-                3,
-                Strand::Plus,
-                &vec![0, 1, 2],
-                &transcripts,
-                &args,
-                &None,
-                &None,
-            )
-            .unwrap();
-            assert_eq!(groups.len(), 1);
-            groups[0].update_gene_id(7);
-            let mut gtf = Vec::new();
-            groups[0]
-                .write_gtf_block(
-                    "chr1",
-                    &transcripts,
-                    &mut gtf,
-                    &mut Vec::new(),
-                    &mut Vec::new(),
-                    &input_file_names,
-                    &args,
-                    &mut MergeStats::default(),
-                )
-                .unwrap();
-            String::from_utf8(gtf).unwrap()
-        };
-
-        let gtf = write_gtf(&[]);
+        let gtf = write_test_gene(&transcripts, 1, &[]);
         assert!(gtf.contains("gene_id \"ISOMG_7\""));
         assert!(!gtf.contains("ISOM_GENE_ID"));
+        assert_eq!(gtf.matches("ISOM_TX_CNT \"1\"").count(), 1);
 
-        let gtf = write_gtf(&["--src-gene-id"]);
+        let gtf = write_test_gene(&transcripts, 1, &["--src-gene-id"]);
         assert!(!gtf.contains("gene_id \"ISOMG_7\""));
-        assert_eq!(gtf.matches("gene_id \"geneA,geneB\"").count(), 4);
-        assert_eq!(gtf.matches("ISOM_GENE_ID \"ISOMG_7\"").count(), 1);
+        // gene + transcript + 3 exon lines
+        assert_eq!(gtf.matches("gene_id \"geneA,geneB\"").count(), 5);
+        // gene + transcript lines
+        assert_eq!(gtf.matches("ISOM_GENE_ID \"ISOMG_7\"").count(), 2);
+    }
+
+    #[test]
+    fn gene_line_spans_transcripts_and_unions_src_gene_ids() {
+        // different second junctions -> two merged transcripts in one gene
+        let transcripts = vec![
+            test_ptir(0, "geneA", 100, 800, vec![(200, 300), (500, 600)]),
+            test_ptir(1, "geneB", 150, 900, vec![(200, 300), (500, 700)]),
+        ];
+
+        let gtf = write_test_gene(&transcripts, 2, &["--src-gene-id"]);
+        let lines: Vec<&str> = gtf.lines().collect();
+        assert_eq!(
+            lines[0],
+            "chr1\tisomatch\tgene\t100\t900\t.\t+\t.\tgene_id \"geneA,geneB\"; ISOM_GENE_ID \"ISOMG_7\"; ISOM_TX_CNT \"2\";"
+        );
+        assert_eq!(gtf.matches("\tgene\t").count(), 1);
+        assert_eq!(gtf.matches("\ttranscript\t").count(), 2);
+        assert_eq!(gtf.matches("ISOM_TX_CNT").count(), 1);
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.contains("gene_id \"geneA,geneB\""))
+        );
+
+        let gtf = write_test_gene(&transcripts, 2, &[]);
+        assert_eq!(
+            gtf.lines().next().unwrap(),
+            "chr1\tisomatch\tgene\t100\t900\t.\t+\t.\tgene_id \"ISOMG_7\"; ISOM_TX_CNT \"2\";"
+        );
+        assert!(gtf.lines().all(|line| line.contains("gene_id \"ISOMG_7\"")));
+        assert!(!gtf.contains("ISOM_GENE_ID"));
     }
 }

@@ -1176,7 +1176,10 @@ impl TxReader {
                 return Ok(None);
             }
             self.line_no += 1;
-            if !line.trim().is_empty() && !line.starts_with('#') {
+            if !line.trim().is_empty()
+                && !line.starts_with('#')
+                && line.split('\t').nth(2) != Some("gene")
+            {
                 break;
             }
         }
