@@ -42,6 +42,7 @@ D) Merged GTFs retain sample support and source-transcript provenance.
   - `valtable`: Extract a per-transcript attribute value (e.g., TPM) from source GTFs and assemble it into a matrix aligned to the merged GTF transcript order.
   - `mark`: Mark transcripts with overlapping reference genes.
   - `revert`: Reconstruct per-sample source-like GTFs from an isomatch merged GTF.
+  - `regroup-gene`: Put source gene IDs into `gene_id` and regroup merged transcripts into genes by them for downstream analyses, e.g. after merging reference annotations.
 
 # Installation
 
@@ -340,7 +341,7 @@ In `<prefix>.merged_info.json`, `*_pct` values are percentages on a 0-100 scale 
 
 ## Output GTF Format
 
-Each merged gene starts with a `gene` line spanning all of its merged transcripts, followed by the `transcript` and `exon` lines of those transcripts. The `gene` line carries `gene_id`, `ISOM_TX_CNT` (number of merged transcripts in the gene). See [docs/merge_gene_assignment.md](docs/merge_gene_assignment.md) for how genes are defined.
+Each merged gene starts with a `gene` line spanning all of its merged transcripts, followed by the `transcript` and `exon` lines of those transcripts. The `gene` line carries `gene_id` and `ISOM_TX_CNT` (number of merged transcripts in the gene). See [docs/merge_gene_assignment.md](docs/merge_gene_assignment.md) for how genes are defined.
 
 Each merged transcript record in the output GTF includes the following extra attributes on the `transcript` line:
 
@@ -621,7 +622,7 @@ Key parameters:
 
 ## isomatch tools regroup-gene
 
-`regroup-gene` rewrites a merged GTF so that genes follow the source gene IDs instead of the isomatch gene IDs (`ISOMG_{n}`). Use it when downstream tools need `gene_id` to match the source annotation, for example after merging reference annotations.
+`regroup-gene` rewrites a merged GTF so that `gene_id` holds the source gene IDs instead of the isomatch gene IDs (`ISOMG_{n}`), and regroups the transcripts into genes by these IDs. Use it when downstream analyses should work with source gene IDs. Merging reference annotations is one such case: when GENCODE, RefSeq and CHESS are merged, for example, the combined `gene_id` lists the gene from each annotation that supports the merged transcript (such as `CHS.81,DVL1,ENSG00000107404.22`), so the source genes behind each merged gene are explicit.
 
 ```
 isomatch tools regroup-gene \
