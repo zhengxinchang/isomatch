@@ -35,7 +35,7 @@ impl ArgValidate for RevertArgs {
             require_file("Track TSV", track_file, &mut error_msg, &mut has_error);
         }
 
-        let out_parent = self.out.parent().unwrap_or_else(|| Path::new("."));
+        let out_parent = out_dir_parent(&self.out);
         if !out_parent.exists() {
             error_msg.push_str(&format!(
                 "\nOutput directory parent does not exist: {:?}",
@@ -71,6 +71,15 @@ impl ArgValidate for RevertArgs {
         if has_error {
             panic!("{}", error_msg);
         }
+    }
+}
+
+/// Parent of the output directory; a bare name such as `rev` has the empty path as
+/// parent, which means the current directory.
+fn out_dir_parent(out: &Path) -> &Path {
+    match out.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
     }
 }
 
@@ -314,9 +323,10 @@ impl MergedBlock {
 }
 
 #[derive(Debug)]
-struct SourceRecord {
+pub(crate) struct SourceRecord {
     file_id: u32,
     tx_id: String,
+    pub(crate) gene_id: String,
     start: u32,
     end: u32,
     junction_diffs: String,
@@ -402,12 +412,12 @@ fn read_track_gene_ids(
     Ok(out)
 }
 
-fn track_col(header: &[&str], name: &str) -> Result<usize, ToolError> {
+pub(crate) fn track_col(header: &[&str], name: &str) -> Result<usize, ToolError> {
     header
         .iter()
         .position(|col| *col == name)
         .ok_or_else(|| ToolError::ReadMergedGTFFailed {
-            reason: format!("Track file missing column: {name}"),
+            reason: format!("TSV file missing column: {name}"),
         })
 }
 
@@ -511,7 +521,10 @@ fn write_reverted_batch(
     Ok(())
 }
 
-fn parse_sources(isom_src: &str, line_no: usize) -> Result<Vec<SourceRecord>, ToolError> {
+pub(crate) fn parse_sources(
+    isom_src: &str,
+    line_no: usize,
+) -> Result<Vec<SourceRecord>, ToolError> {
     let mut out = Vec::new();
     for record in isom_src.split('|') {
         let parts: Vec<&str> = record.splitn(9, ':').collect();
@@ -523,6 +536,7 @@ fn parse_sources(isom_src: &str, line_no: usize) -> Result<Vec<SourceRecord>, To
         out.push(SourceRecord {
             file_id: parse_source_file_id(parts[0])?,
             tx_id: parts[1].to_string(),
+            gene_id: parts[2].to_string(),
             start: parts[3].parse::<u32>()?,
             end: parts[4].parse::<u32>()?,
             junction_diffs: parts[8].to_string(),
@@ -642,7 +656,11 @@ fn write_attr(writer: &mut dyn Write, key: &str, value: &str) -> Result<(), Tool
     Ok(())
 }
 
-fn require_attr<'a>(attrs: &'a str, key: &str, line_no: usize) -> Result<&'a str, ToolError> {
+pub(crate) fn require_attr<'a>(
+    attrs: &'a str,
+    key: &str,
+    line_no: usize,
+) -> Result<&'a str, ToolError> {
     attribute(attrs, key).ok_or_else(|| ToolError::ReadMergedGTFFailed {
         reason: format!("Can not find {key} in line {line_no}"),
     })
@@ -657,5 +675,19 @@ fn parse_source_file_id(id: &str) -> Result<u32, ToolError> {
         Err(err) => Err(ToolError::ReadMergedGTFFailed {
             reason: format!("Can not parse source file id {id}: {err}"),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::out_dir_parent;
+    use std::path::Path;
+
+    #[test]
+    fn out_dir_parent_treats_bare_name_as_current_dir() {
+        assert_eq!(out_dir_parent(Path::new("rev")), Path::new("."));
+        assert_eq!(out_dir_parent(Path::new("./rev")), Path::new("."));
+        assert_eq!(out_dir_parent(Path::new("a/rev")), Path::new("a"));
+        assert_eq!(out_dir_parent(Path::new("/rev")), Path::new("/"));
     }
 }

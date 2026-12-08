@@ -54,8 +54,7 @@ D) Merged GTFs retain sample support and source-transcript provenance.
 
 ### Merge
 ```
-
-# download the isoamtch binary from the latest release page
+# download the isomatch binary from the latest release page
 
 # optional pre-indexing; merge can auto-index the same inputs if needed
 isomatch index --ref-fa ref.fa sample1.gtf.gz
@@ -82,6 +81,12 @@ isomatch merge --ref-fa ref.fa -o merged \
 # merge with smaller GTF output; disables tools revert
 isomatch merge --ref-fa ref.fa -o merged --chop \
     sample1.gtf.gz sample2.gtf.gz sample3.gtf.gz
+
+# collapse by exact junction chain: no splice wobble, transcript ends never split groups,
+# and mono-exon transcripts merge only with identical ends
+isomatch merge --ref-fa ref.fa -o collapsed \
+    --ignore-canonical --terminal-refine none --mono-ovlp 1.0 \
+    sample1.gtf.gz sample2.gtf.gz sample3.gtf.gz
 ```
 
 ### Classify
@@ -101,11 +106,11 @@ isomatch bench --ref-fa ref.fa -g reference.gtf.gz -o bench_out query1.gtf.gz qu
 # outputs: bench_out/results_summary.tsv  results_summary.json  results_all.json
 #          bench_out/Q1/{tp-query,fp,tp-ref,fn}.gtf.gz ...
 
-# score splicing structure only (ends ignored), e.g. for short-read assemblies
+# score splicing structure only (multi-exon ends ignored), e.g. for short-read assemblies
 isomatch bench --preset junction --ref-fa ref.fa -g reference.gtf.gz -o bench_junction query1.gtf.gz
 ```
 
-# How isomatch merge transcripts
+# How isomatch merges transcripts
 
 ## Design Principles
 
@@ -197,7 +202,7 @@ Transcripts of type `ALLC` are grouped using a **Union-Find** algorithm with wob
 |-----------|-------------|---------|
 | `--wob-d` | Max donor-site deviation (canonical) | 0 bp |
 | `--wob-a` | Max acceptor-site deviation (canonical) | 0 bp |
-| `--wob-u` | Splice-site wobble for unstranded transcripts (canonical) | 3 bp |
+| `--wob-u` | Splice-site wobble for unstranded transcripts (canonical) | 0 bp |
 
 By default, canonical transcripts require **exact junction matches** (donor/acceptor wobble = 0).
 
@@ -212,6 +217,8 @@ Non-canonical transcripts that cannot be absorbed are then grouped among themsel
 | `--wob-d-nc` | Max donor-site deviation (non-canonical) | 3 bp |
 | `--wob-a-nc` | Max acceptor-site deviation (non-canonical) | 3 bp |
 | `--wob-u-nc` | Splice-site wobble for unstranded transcripts (non-canonical) | 3 bp |
+
+With `--ignore-canonical`, canonical and non-canonical transcripts are merged together using `--wob-d/-a/-u` and `--terminal-refine`/`--tss-wob`/`--tes-wob`; all `*-nc` parameters are ignored.
 
 #### 4c. Mono-exon transcript merging
 
@@ -261,10 +268,10 @@ Each intron's representative coordinates are chosen independently:
 | Policy | Description |
 |--------|-------------|
 | `major` (default) | Most frequent junction pair; falls back to `longer` on tie |
-| `longer` | Shortest intron (longest flanking exon span) |
-| `shorter` | Longest intron (shortest flanking exon span) |
+| `longer` | Shortest intron, i.e. longest flanking exons (the "longer transcript" convention) |
+| `shorter` | Longest intron, i.e. shortest flanking exons |
 
-Note: for splice junctions, `longer` means **longer exons** (shorter intron), consistent with the "longer transcript" convention.
+Controlled by `--splice-policy` (default `major`).
 
 #### TSS and TES
 
@@ -301,7 +308,7 @@ When a guide hit is used, the corresponding policy column records one of three v
 
 #### Mono-exon boundary selection
 
-Mono-exon transcripts are first grouped by reciprocal overlap using `--mono-ovlp`, then their representative boundaries are chosen with the same guide-aware `--tss-policy` / `--tes-policy` terminal selection described above.
+Representative boundaries of mono-exon groups (see Stage 4c) are chosen with the same guide-aware `--tss-policy` / `--tes-policy` terminal selection described above.
 
 ---
 
@@ -321,7 +328,11 @@ For a run with `-o <prefix>`, five files are written:
 
 Use `--chop` to omit `ISOM_SRC` from `<prefix>.merged.gtf.gz` and reduce GTF size. The track TSV is still written, but the merged GTF cannot be used with `isomatch tools revert`.
 
-Use `--src-gene-id` to set `gene_id` to the deduplicated, comma-separated source gene IDs of all merged transcripts in the gene instead of `ISOMG_{n}`; all transcripts of one gene share this `gene_id`; the isomatch gene ID is kept in the `ISOM_GENE_ID` attribute. This is useful when merging reference annotations to preserve the original gene IDs. Because isomatch groups genes by transcript structure, transcripts of one source gene can end up in more than one isomatch gene; in this mode, different `gene` lines may therefore share the same `gene_id`. Use `ISOM_GENE_ID` as the unique gene key. The `merged_gene_id` columns in the track and present/absent TSVs follow the GTF `gene_id`.
+`gene_id` is always `ISOMG_{n}`. Genes are defined by transcript structure, so one source gene can span several isomatch genes and one isomatch gene can hold several source genes. To group transcripts by source gene IDs instead, use [`isomatch tools regroup-gene`](#isomatch-tools-regroup-gene). The source gene IDs of each merged transcript are also in the `src_gene_id` column of the track TSV (written even with `--chop`), for example:
+
+```
+zcat merged.track.tsv.gz | awk -F'\t' 'NR>1{print $1"\t"$12}' | sort -u
+```
 
 In `<prefix>.merged_info.json`, `*_pct` values are percentages on a 0-100 scale rounded to four decimal places. `sample_cnt_per_merged_tx` reports the number of merged transcripts for each distinct sample count.
 
@@ -329,13 +340,12 @@ In `<prefix>.merged_info.json`, `*_pct` values are percentages on a 0-100 scale 
 
 ## Output GTF Format
 
-Each merged gene starts with a `gene` line spanning all of its merged transcripts, followed by the `transcript` and `exon` lines of those transcripts. The `gene` line carries `gene_id`, `ISOM_TX_CNT` (number of merged transcripts in the gene), and `ISOM_GENE_ID` when `merge --src-gene-id` is used.
+Each merged gene starts with a `gene` line spanning all of its merged transcripts, followed by the `transcript` and `exon` lines of those transcripts. The `gene` line carries `gene_id`, `ISOM_TX_CNT` (number of merged transcripts in the gene). See [docs/merge_gene_assignment.md](docs/merge_gene_assignment.md) for how genes are defined.
 
 Each merged transcript record in the output GTF includes the following extra attributes on the `transcript` line:
 
 | Attribute | Description |
 |-----------|-------------|
-| `ISOM_GENE_ID` | isomatch merged gene ID (`ISOMG_{n}`), unique per gene; written on `gene` and `transcript` lines only when `merge --src-gene-id` is used |
 | `ISOM_EXONS` | Number of exons |
 | `ISOM_COUNT` | Number of source transcripts merged into this record |
 | `ISOM_SAMPLE_CNT` | Number of input samples represented in this record |
@@ -356,7 +366,7 @@ Policy values for all policy fields: `major`, `longer`, `shorter`, `guide_defini
 | Column | Description |
 |--------|-------------|
 | `merged_tx_id` | Merged transcript ID (`ISOMT_{n}`) |
-| `merged_gene_id` | Merged gene ID (`ISOMG_{n}`); source gene IDs of all transcripts in the gene when `merge --src-gene-id` is used |
+| `merged_gene_id` | Merged gene ID (`ISOMG_{n}`) |
 | `merged_start` | Merged transcript left genomic boundary |
 | `merged_end` | Merged transcript right genomic boundary |
 | `merged_strand` | Strand (`+`, `-`, or `.`) |
@@ -370,10 +380,23 @@ Policy values for all policy fields: `major`, `longer`, `shorter`, `guide_defini
 | `total_donor_diff` | Sum of donor-site deviations between source and representative junctions |
 | `total_acceptor_diff` | Sum of acceptor-site deviations between source and representative junctions |
 | `junction_diff` | Per-junction coordinate differences in `(junction_number,left_offset,right_offset)` format; `no_diff` if identical |
+| `src_file_name` | File name of the input GTF containing the source transcript |
 
-Note: `junction_policy`, `tss_policy`, and `tes_policy` are the same for all rows sharing the same `merged_tx_id`, and `ISOM_REPR_POLICY` now uses the same strand-aware `SJ_POLICY:TSS_POLICY:TES_POLICY` ordering.
+`junction_policy`, `tss_policy`, and `tes_policy` are the same for all rows sharing the same `merged_tx_id`, and match the strand-aware `SJ_POLICY:TSS_POLICY:TES_POLICY` value of `ISOM_REPR_POLICY` in the merged GTF.
 
-# How isomatch classify transcripts
+## Present/Absent TSV Format
+
+`<prefix>.present_absent.tsv.gz` has one row per merged transcript. Columns:
+
+| Column | Description |
+|--------|-------------|
+| `merged_tx_id` | Merged transcript ID (`ISOMT_{n}`) |
+| `merged_gene_id` | Merged gene ID (`ISOMG_{n}`) |
+| `merged_exon_num` | Number of exons in the merged transcript |
+| `src_tx_count_in_merged_group` | Total number of source transcripts merged into this record |
+| one column per input GTF | Named by the input file name; `1` if that input contributes at least one source transcript, otherwise `0` |
+
+# How isomatch classifies transcripts
 
 ## Design Principles
 
@@ -595,6 +618,33 @@ Key parameters:
 | `--gz` | Output gzip-compressed GTFs even when source filenames are not gzipped | follow source filename suffix |
 
 `revert_stats.json` records the number of merged transcripts read, source transcript/exon records written, output GTFs created, and per-file output counts.
+
+## isomatch tools regroup-gene
+
+`regroup-gene` rewrites a merged GTF so that genes follow the source gene IDs instead of the isomatch gene IDs (`ISOMG_{n}`). Use it when downstream tools need `gene_id` to match the source annotation, for example after merging reference annotations.
+
+```
+isomatch tools regroup-gene \
+    -t merged.track.tsv.gz \
+    -p merged.present_absent.tsv.gz \
+    -o regrouped \
+    merged.merged.gtf.gz
+# outputs: regrouped.regrouped.gtf.gz  regrouped.regrouped.track.tsv.gz
+#          regrouped.regrouped.present_absent.tsv.gz  regrouped.regroup_stats.json
+```
+
+- Each merged transcript gets as `gene_id` the deduplicated, sorted, comma-separated source gene IDs of its source transcripts, read from `ISOM_SRC`, or from the track TSV when the GTF was made with `merge --chop`. A transcript with no source gene ID keeps its `ISOMG_{n}`.
+- The original isomatch gene ID is kept in the `ISOM_GENE_ID` attribute of each `transcript` line. All other attributes and the exon lines are unchanged.
+- `gene` lines are rebuilt: transcripts on the same chromosome and strand with the same `gene_id` form one gene. A `gene_id` on several chromosomes or strands gets one `gene` line on each. Genes are sorted by start within each chromosome.
+- When given, the track and present/absent TSVs are written with only the `merged_gene_id` column replaced.
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `-o, --out` | Output prefix | required |
+| `-t, --track-file` | Track TSV from `isomatch merge`; rewritten, and required when the merged GTF has no `ISOM_SRC` | not written |
+| `-p, --present-absent` | Present/absent TSV from `isomatch merge`; rewritten | not written |
+
+`regroup_stats.json` records the number of merged transcripts, isomatch genes and regrouped genes, `gene` lines written, transcripts that kept `ISOMG_{n}`, transcripts with more than one source gene ID, and `gene_id` values written on more than one `gene` line.
 
 # Output naming
 

@@ -531,13 +531,6 @@ pub fn add_output_header(bufwriter: &mut dyn Write, args: &MergeArgs) -> AnyResu
         "##ISOM <FORMAT> ID=\"ISOM_EXONS\"; Description=\"number of exons for this transcript\";"
     )?;
 
-    if args.use_src_gene_id {
-        writeln!(
-            bufwriter,
-            "##ISOM <FORMAT> ID=\"ISOM_GENE_ID\"; Description=\"isomatch merged gene ID (ISOMG_{{n}}); gene_id holds the deduplicated, comma-separated source gene IDs of all transcripts in the gene when merge --src-gene-id is used\";"
-        )?;
-    }
-
     writeln!(
         bufwriter,
         "##ISOM <FORMAT> ID=\"ISOM_TX_CNT\"; Description=\"number of merged transcripts in this gene; written on gene lines only\";"

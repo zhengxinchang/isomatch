@@ -10,6 +10,7 @@ use crate::bench::{BenchPreset, run_bench};
 use crate::classify::run_classify;
 use crate::tools::chop::run_chop;
 use crate::tools::mark::run_mark;
+use crate::tools::regroup_gene::run_regroup_gene;
 use crate::tools::revert::run_revert;
 use crate::tools::valtable::run_valtable;
 use crate::{index::run_index, merge::run_merge};
@@ -152,15 +153,6 @@ pub struct MergeArgs {
         help = "Omit the ISOM_SRC attribute from the output GTF. This reduces file size but disables revert support."
     )]
     pub chop: bool,
-
-    #[clap(
-
-        long = "src-gene-id",
-        help_heading = "Output",
-        action = ArgAction::SetTrue,
-        help = "Set gene_id to the deduplicated, comma-separated source gene IDs of each merged transcript instead of ISOMG_{n}, and keep ISOMG_{n} in the ISOM_GENE_ID attribute. Useful when merging reference annotations to preserve the original gene IDs."
-    )]
-    pub use_src_gene_id: bool,
 
     #[clap(
         short = 'r',
@@ -620,6 +612,40 @@ pub struct RevertArgs {
 
 #[derive(Parser, Debug, Serialize, Clone)]
 #[clap(
+    about = "Regroup isomatch merged transcripts into genes by source gene IDs
+"
+)]
+pub struct RegroupGeneArgs {
+    #[clap(help_heading = "Input", help = "Merged GTF from isomatch merge")]
+    pub input: PathBuf,
+
+    #[clap(
+        short = 't',
+        long = "track-file",
+        help_heading = "Input",
+        help = "Track.tsv.gz file for merged GTF; rewritten with the new gene IDs, and required when the merged GTF has no ISOM_SRC (merge --chop)"
+    )]
+    pub track_file: Option<PathBuf>,
+
+    #[clap(
+        short = 'p',
+        long = "present-absent",
+        help_heading = "Input",
+        help = "Present_absent.tsv.gz file for merged GTF; rewritten with the new gene IDs"
+    )]
+    pub present_absent: Option<PathBuf>,
+
+    #[clap(
+        short = 'o',
+        long = "out",
+        help_heading = "Output",
+        help = "Output prefix"
+    )]
+    pub out: PathBuf,
+}
+
+#[derive(Parser, Debug, Serialize, Clone)]
+#[clap(
     about = "Build table matrix from source gtf attributes for merged transcripts
 "
 )]
@@ -789,6 +815,7 @@ pub enum ToolssArgs {
     Valtable(ValTableArgs),
     Revert(RevertArgs),
     Mark(MarkArgs),
+    RegroupGene(RegroupGeneArgs),
 }
 
 fn main() {
@@ -851,6 +878,12 @@ fn main() {
             }
             ToolssArgs::Mark(args) => {
                 if let Err(e) = run_mark(&args) {
+                    error!("{:#}", e);
+                    std::process::exit(1);
+                }
+            }
+            ToolssArgs::RegroupGene(args) => {
+                if let Err(e) = run_regroup_gene(&args) {
                     error!("{:#}", e);
                     std::process::exit(1);
                 }
