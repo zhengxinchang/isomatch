@@ -239,13 +239,13 @@ After initial junction-based grouping, groups are further **split by TSS and TES
 
 Algorithm: transcripts within a group are sorted by TSS/TES; the first transcript sets the anchor. Each subsequent transcript is compared to the current anchor — if the distance exceeds the threshold, a new group begins:
 
-$$
+```math
 \lvert \mathrm{TSS}_{\mathrm{curr}} - \mathrm{TSS}_{\mathrm{anchor}} \rvert \leq \tau_{\mathrm{TSS}}
 \quad \text{and/or, depending on mode} \quad
 \lvert \mathrm{TES}_{\mathrm{curr}} - \mathrm{TES}_{\mathrm{anchor}} \rvert \leq \tau_{\mathrm{TES}}
-$$
+```
 
-Here, $\tau_{\mathrm{TSS}}$ and $\tau_{\mathrm{TES}}$ correspond to `--tss-wob` and `--tes-wob` (or `--tss-wob-nc` and `--tes-wob-nc` for non-canonical transcripts).
+Here, $`\tau_{\mathrm{TSS}}`$ and $`\tau_{\mathrm{TES}}`$ correspond to `--tss-wob` and `--tes-wob` (or `--tss-wob-nc` and `--tes-wob-nc` for non-canonical transcripts).
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
