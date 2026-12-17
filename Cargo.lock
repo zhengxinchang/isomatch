@@ -367,8 +367,8 @@ checksum = "b5b646652bf6661599e1da8901b3b9522896f01e736bad5f723fe7a3a27f899d"
 
 [[package]]
 name = "libgtf"
-version = "0.1.1"
-source = "git+https://github.com/zhengxinchang/libgtf.git?rev=562c0c6c52d8ef8cacef0095f6d5d7466acfe696#562c0c6c52d8ef8cacef0095f6d5d7466acfe696"
+version = "0.1.2"
+source = "git+https://github.com/zhengxinchang/libgtf.git?rev=149200cfb9ef09590237e356d0c06210c6ca0dd1#149200cfb9ef09590237e356d0c06210c6ca0dd1"
 dependencies = [
  "flate2",
  "log",

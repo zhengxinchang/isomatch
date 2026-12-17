@@ -21,4 +21,4 @@ rustc-hash = "2.1.2"
 flate2 = "1.1.5"
 rust-lapper = "1.2.0"
 num-format = "0.4.4"
-libgtf = { git = "https://github.com/zhengxinchang/libgtf.git", rev = "562c0c6c52d8ef8cacef0095f6d5d7466acfe696" }
+libgtf = { git = "https://github.com/zhengxinchang/libgtf.git", rev = "149200cfb9ef09590237e356d0c06210c6ca0dd1" }

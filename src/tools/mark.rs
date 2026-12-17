@@ -117,6 +117,7 @@ pub fn run_mark(args: &MarkArgs) -> AnyResult<()> {
             seqfa: None,
             out: None,
             skip_missing_ref_chr: args.skip_missing_ref_chr,
+            index_buckets: args.index_buckets,
             quiet: true,
         };
         run_index(&mut index_args)?;

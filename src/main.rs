@@ -13,6 +13,7 @@ use crate::tools::mark::run_mark;
 use crate::tools::regroup_gene::run_regroup_gene;
 use crate::tools::revert::run_revert;
 use crate::tools::valtable::run_valtable;
+use crate::constants::{DEFAULT_INDEX_BUCKETS, INDEX_BUCKETS_HELP};
 use crate::{index::run_index, merge::run_merge};
 use clap::ValueEnum;
 pub mod bench;
@@ -117,6 +118,17 @@ pub struct IndexArgs {
     pub skip_missing_ref_chr: bool,
 
     #[clap(
+        long = "index-buckets",
+        help_heading = "Other",
+        help = INDEX_BUCKETS_HELP,
+        default_value_t = DEFAULT_INDEX_BUCKETS,
+        value_name = "INT",
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new()
+            .range(1..=libgtf::gtf::MAX_BUCKET_COUNT as u64)
+    )]
+    pub index_buckets: usize,
+
+    #[clap(
         short= 'q',
         long = "quiet",
         help_heading = "Other",
@@ -170,6 +182,17 @@ pub struct MergeArgs {
         help = "Skip transcripts on seqids absent from the reference FASTA"
     )]
     pub skip_missing_ref_chr: bool,
+
+    #[clap(
+        long = "index-buckets",
+        help_heading = "Auto Indexing",
+        help = INDEX_BUCKETS_HELP,
+        default_value_t = DEFAULT_INDEX_BUCKETS,
+        value_name = "INT",
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new()
+            .range(1..=libgtf::gtf::MAX_BUCKET_COUNT as u64)
+    )]
+    pub index_buckets: usize,
 
     #[clap(
         long = "ignore-canonical",
@@ -415,7 +438,7 @@ pub struct MergeArgs {
     #[clap(
         long = "threads",
         help_heading = "Other",
-        help = "Number of threads for auto indexing and per-chromosome merge. Each indexing thread opens 32 temporary files and each merge thread opens about 2 files per input; lower this or raise `ulimit -n` if the open-file limit is reached",
+        help = "Threads for auto indexing and per-chromosome merge. Parallel indexing opens about threads × --index-buckets files and uses more memory; see --index-buckets",
         default_value_t = 4,
         value_name = "INT",
         value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
@@ -538,6 +561,17 @@ pub struct ClassifyArgs {
         help = "Skip transcripts on seqids absent from the reference FASTA"
     )]
     pub skip_missing_ref_chr: bool,
+
+    #[clap(
+        long = "index-buckets",
+        help_heading = "Auto Indexing",
+        help = INDEX_BUCKETS_HELP,
+        default_value_t = DEFAULT_INDEX_BUCKETS,
+        value_name = "INT",
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new()
+            .range(1..=libgtf::gtf::MAX_BUCKET_COUNT as u64)
+    )]
+    pub index_buckets: usize,
 }
 
 #[derive(Debug, Clone, Serialize, ValueEnum)]
@@ -730,6 +764,17 @@ pub struct MarkArgs {
     pub skip_missing_ref_chr: bool,
 
     #[clap(
+        long = "index-buckets",
+        help_heading = "Parameters",
+        help = INDEX_BUCKETS_HELP,
+        default_value_t = DEFAULT_INDEX_BUCKETS,
+        value_name = "INT",
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new()
+            .range(1..=libgtf::gtf::MAX_BUCKET_COUNT as u64)
+    )]
+    pub index_buckets: usize,
+
+    #[clap(
         short = 'o',
         long = "out",
         help_heading = "Output",
@@ -780,6 +825,17 @@ pub struct BenchArgs {
         help = "Skip transcripts on seqids absent from the reference FASTA"
     )]
     pub skip_missing_ref_chr: bool,
+
+    #[clap(
+        long = "index-buckets",
+        help_heading = "Auto Indexing",
+        help = INDEX_BUCKETS_HELP,
+        default_value_t = DEFAULT_INDEX_BUCKETS,
+        value_name = "INT",
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new()
+            .range(1..=libgtf::gtf::MAX_BUCKET_COUNT as u64)
+    )]
+    pub index_buckets: usize,
 
     #[clap(
         short = 'w',

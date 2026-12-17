@@ -262,7 +262,13 @@ In `<prefix>.merged_info.json`, `*_pct` values are percentages on a 0-100 scale 
 
 `--threads` (default 4) sets how many inputs are checked and auto-indexed at once and how many chromosomes are merged at once. Output content, order and IDs do not depend on the thread count. The output is compressed by one thread, so on already-indexed inputs most of the run time can be compression.
 
-Each indexing thread keeps 32 temporary files open, and each merge thread keeps about 2 files open per input. If the run fails with "Too many open files", lower `--threads` or raise the limit with `ulimit -n`.
+`--index-buckets` (default 32, range 1-512) sets how many temporary buckets are used to sort a GTF while it is indexed; the same option exists in `index`, `classify`, `tools mark` and `bench`. The index is identical for any value. Each bucket is loaded into memory whole, so peak indexing memory is roughly the total size of the GTF's transcript lines divided by the bucket count. This is small for typical sample and annotation GTFs, but GTFs with very long attributes, such as isomatch merge output with `ISOM_SRC`, can need much more: one merge output with 33 GB of transcript lines needed about 1 GB with 32 buckets and 150 MB with 256. Use more buckets for such inputs.
+
+Open files: each indexing task keeps `--index-buckets` files open, and merge builds up to `--threads` indexes at once, so it opens about `--threads` × `--index-buckets` files (128 by default); their memory adds up too. Each merge thread also keeps about 2 files open per input. Many systems limit a process to 1024 open files. If a run fails with "Too many open files":
+
+- check the limit with `ulimit -n`;
+- lower `--index-buckets` or `--threads`, or
+- raise the limit in the same shell before running, e.g. `ulimit -n 65536`. The value cannot exceed the hard limit shown by `ulimit -Hn`; raising the hard limit needs an administrator (for example in `/etc/security/limits.conf`).
 
 Chromosomes are merged into uncompressed files under `<prefix>.merge_tmp/`, which is deleted when the run ends, also on error. If the run is killed, remove the directory before running again: merge stops if it already exists.
 

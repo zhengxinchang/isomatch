@@ -100,6 +100,7 @@ Key parameters:
 | `-r, --ref-fa` | Reference FASTA (with `.fai`) used for splice site canonicality | required |
 | `-g, --ref-gtf` | Reference GTF used to find overlapping genes | none |
 | `--skip-missing-ref-chr` | Skip transcripts on seqids absent from the reference FASTA when indexing | off |
+| `--index-buckets` | Temporary buckets for sorting the GTF when indexing; more buckets use less memory but open more files (see [merge](merge.md#threads-and-temporary-files)) | 32 |
 | `-o, --out` | Output prefix | required |
 | (positional) | Input GTF | required |
 

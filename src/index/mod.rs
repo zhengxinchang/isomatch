@@ -163,6 +163,7 @@ pub fn run_index(args: &mut IndexArgs) -> AnyResult<()> {
         isoms_output: isoms_path.clone(),
         skip_missing_reference_seqids: args.skip_missing_ref_chr,
         temp_dir: None,
+        bucket_count: args.index_buckets,
     };
 
     let quiet = args.quiet;
