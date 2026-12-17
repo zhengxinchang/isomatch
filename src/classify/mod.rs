@@ -20,7 +20,10 @@ use crate::{
     index::run_index,
     region::{RegionDb, RegionType},
     traits::ArgValidate,
-    utils::{check_index_ready, greetings2, print_json_block, require_file, save_json_block},
+    utils::{
+        check_index_ready, greetings2, print_json_block, require_file, save_json_block,
+        write_command_header,
+    },
 };
 
 use libgtf::fasta::{FaType, FastaReader};
@@ -328,7 +331,6 @@ pub fn class_table_header(writer: &mut dyn Write) -> Result<(), io::Error> {
 
 pub fn update_gtf_header(gtf_writer: &mut dyn Write, args: &ClassifyArgs) -> Result<(), io::Error> {
     // read args.input and get headers starts with #
-    let escape = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
     let mut has_isom_version = false;
     let mut has_ref_tx_id = false;
     let mut has_ref_gene_id = false;
@@ -404,11 +406,7 @@ pub fn update_gtf_header(gtf_writer: &mut dyn Write, args: &ClassifyArgs) -> Res
     }
 
     // append a line about the classify command
-    let command = std::env::args_os()
-        .map(|arg| escape(&arg.to_string_lossy()))
-        .collect::<Vec<_>>()
-        .join(" ");
-    writeln!(gtf_writer, "##ISOM <COMMAND> cmd={}", command)?;
+    write_command_header(gtf_writer)?;
 
     Ok(())
 }

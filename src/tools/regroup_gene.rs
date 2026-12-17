@@ -21,6 +21,7 @@ use crate::{
     traits::ArgValidate,
     utils::{
         greetings2, is_isomatch_merged_gtf, open_file_bufread, print_json_block, require_file,
+        write_command_header,
     },
 };
 
@@ -209,15 +210,7 @@ fn regroup_gtf(
                 writer,
                 "##ISOM <FORMAT> ID=\"ISOM_GENE_ID\"; Description=\"isomatch merged gene ID (ISOMG_{{n}}) before tools regroup-gene\";"
             )?;
-            let command = std::env::args_os()
-                .map(|arg| {
-                    arg.to_string_lossy()
-                        .replace('\\', "\\\\")
-                        .replace('"', "\\\"")
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            writeln!(writer, "##ISOM <COMMAND> cmd={}", command)?;
+            write_command_header(writer)?;
             in_header = false;
         }
 

@@ -12,6 +12,7 @@ use crate::utils::print_json_block;
 use crate::utils::require_file;
 use crate::utils::save_json_block;
 use crate::utils::warn_missing_seqids;
+use crate::utils::write_command_header;
 use crate::{MergeArgs, traits::ArgValidate};
 use libgtf::gtf::Strand;
 use libgtf::index::{ChromBlockReader, IndexReader, TxBase};
@@ -557,12 +558,7 @@ pub fn add_output_header(bufwriter: &mut dyn Write, args: &MergeArgs) -> AnyResu
         "##ISOM <FORMAT> ID=\"ISOM_REPR_POLICY\"; Description=\"representative selection policies recorded as SJ_POLICY:TSS_POLICY:TES_POLICY, with NA for non-applicable fields\";"
     )?;
 
-    let command = std::env::args_os()
-        .map(|arg| escape(&arg.to_string_lossy()))
-        .collect::<Vec<_>>()
-        .join(" ");
-
-    writeln!(bufwriter, "##ISOM <COMMAND> cmd={}", command)?;
+    write_command_header(bufwriter)?;
 
     Ok(())
 }

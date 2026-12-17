@@ -40,7 +40,7 @@ D) Merged GTFs retain sample support and source-transcript provenance.
 - `isomatch tools`: Run GTF manipulation utilities:
   - `chop`: Remove selected GTF attributes, commonly used to strip isomatch-added annotations from output GTF files.
   - `valtable`: Extract a per-transcript attribute value (e.g., TPM) from source GTFs and assemble it into a matrix aligned to the merged GTF transcript order.
-  - `mark`: Mark transcripts with overlapping reference genes.
+  - `mark`: Mark transcripts with splice site canonicality, span/length, exon count and overlapping reference genes.
   - `revert`: Reconstruct per-sample source-like GTFs from an isomatch merged GTF.
   - `regroup-gene`: Put source gene IDs into `gene_id` and regroup merged transcripts into genes by them for downstream analyses, e.g. after merging reference annotations.
 
@@ -560,28 +560,45 @@ Key parameters:
 
 ## isomatch tools mark
 
-`mark` reads a GTF and a reference GTF, finds reference genes that overlap each transcript record, and adds `ISOM_OVLP_GENE` to transcript lines.
+`mark` adds per-transcript features to the transcript lines of a GTF. Splice site canonicality, exon count and transcript length are taken from the isomatch index of the input GTF, which is built automatically when it is missing or outdated. Overlapping reference genes are marked only when `--ref-gtf` is given.
 
 ```
 isomatch tools mark \
+    --ref-fa ref.fa \
     --ref-gtf reference.gtf.gz \
     -o marked \
     query.gtf.gz
-# outputs: marked.mark.gtf.gz  marked.mark_dup_gene.tsv.gz  marked.mark_stats.json
+# outputs: marked.mark.gtf.gz  marked.mark.tsv.gz  marked.mark_stats.json
 ```
 
-`ISOM_OVLP_GENE` is formatted as `count:gene_id1,gene_id2,`.
+Attributes added to transcript lines:
+
+| Attribute | Description |
+|-----------|-------------|
+| `ISOM_TX_TYPE` | `ALL_CA` (all junctions canonical), `PRT_CA` (some), `NOT_CA` (none) or `MONO` (mono-exon). Canonical junctions are GT-AG, GC-AG and AT-AC |
+| `ISOM_SPAN` | Genomic span, `end - start + 1` |
+| `ISOM_TX_LEN` | Sum of exon lengths |
+| `ISOM_EXONS` | Number of exons; added only when the attribute is absent |
+| `ISOM_JUNC_CA` | Canonicality of each junction from left to right in genomic order, `1` canonical, `0` non-canonical, e.g. `1,1,0`; `NA` for mono-exon transcripts |
+| `ISOM_CA_RATIO` | Fraction of canonical junctions with 4 decimals; `NA` for mono-exon transcripts |
+| `ISOM_OVLP_GENE` | Reference genes overlapping the transcript span on any strand, formatted as `count:gene_id1,gene_id2,`; only with `--ref-gtf` |
+
+Existing values of these attributes are replaced, so `mark` can be rerun on its own output. Transcripts absent from the index (e.g. on seqids skipped by `--skip-missing-ref-chr`) get `NA` for index-derived values.
+
+`<prefix>.mark.tsv.gz` has a fixed set of columns: `transcript_id`, `gene_id`, `n_exons`, `span`, `tx_len`, `tx_type`, `junction_canonical`, `canonical_ratio`, `overlapped_gene_count`, `overlapped_gene_strand_type_count`, `overlapped_gene_strands`, `overlapped_genes`. Empty values are `NA`; the four overlap columns are `NA` without `--ref-gtf`.
 
 | Item | Description |
 |------|-------------|
-| Input | Query GTF and reference GTF (gzip or plain) |
-| Output | `<prefix>.mark.gtf.gz`, `<prefix>.mark_dup_gene.tsv.gz`, `<prefix>.mark_stats.json` |
+| Input | Query GTF (gzip or plain), reference FASTA, optional reference GTF |
+| Output | `<prefix>.mark.gtf.gz`, `<prefix>.mark.tsv.gz`, `<prefix>.mark_stats.json` |
 
 Key parameters:
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `-g, --ref-gtf` | Reference GTF used to find overlapping genes | required |
+| `-r, --ref-fa` | Reference FASTA (with `.fai`) used for splice site canonicality | required |
+| `-g, --ref-gtf` | Reference GTF used to find overlapping genes | none |
+| `--skip-missing-ref-chr` | Skip transcripts on seqids absent from the reference FASTA when indexing | off |
 | `-o, --out` | Output prefix | required |
 | (positional) | Input GTF | required |
 

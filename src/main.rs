@@ -698,9 +698,25 @@ pub struct MarkArgs {
         short = 'g',
         long = "ref-gtf",
         help_heading = "Parameters",
-        help = "Reference GTF used for marking transcripts"
+        help = "Reference GTF used for marking overlapped genes; ISOM_OVLP_GENE is skipped if not given"
     )]
-    pub track_file: PathBuf,
+    pub track_file: Option<PathBuf>,
+
+    #[clap(
+        short = 'r',
+        long = "ref-fa",
+        help_heading = "Parameters",
+        help = "Reference FASTA used for splice site canonicality"
+    )]
+    pub ref_fa: PathBuf,
+
+    #[clap(
+        long = "skip-missing-ref-chr",
+        action = ArgAction::SetTrue,
+        help_heading = "Parameters",
+        help = "Skip transcripts on seqids absent from the reference FASTA"
+    )]
+    pub skip_missing_ref_chr: bool,
 
     #[clap(
         short = 'o',

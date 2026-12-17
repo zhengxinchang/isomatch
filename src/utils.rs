@@ -62,6 +62,19 @@ pub fn greetings2<T: Serialize>(msg: &T) {
     print_json_block("Parsed arguments", msg);
 }
 
+/// write the current command line as `##ISOM <COMMAND> cmd=...`
+pub fn write_command_header(writer: &mut dyn Write) -> io::Result<()> {
+    let command = std::env::args_os()
+        .map(|arg| {
+            arg.to_string_lossy()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    writeln!(writer, "##ISOM <COMMAND> cmd={}", command)
+}
+
 pub fn require_file(
     label: &str,
     path: &Path,
