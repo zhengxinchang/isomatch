@@ -505,6 +505,8 @@ In `<prefix>.classify_info.json`, `*_pct` values and `structural_category_pct` v
 
 `chop` removes attributes from a GTF while preserving the first eight GTF columns and comments. By default, it removes `ISOM_*` attributes and keeps standard identifiers such as `gene_id` and `transcript_id`.
 
+The `##ISOM <FORMAT>` header lines of removed attributes are dropped as well; other header lines, including `##ISOM <VERSION>` and `##ISOM <SAMPLE>`, are kept, and the chop command is appended as `##ISOM <COMMAND>`.
+
 ```
 isomatch tools chop -o cleaned merged.merged.gtf.gz
 # outputs: cleaned.chopped.gtf.gz

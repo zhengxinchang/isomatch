@@ -14,15 +14,13 @@ use serde::Serialize;
 
 use crate::{
     RegroupGeneArgs,
+    header::IsomHeader,
     tools::{
         revert::{parse_sources, require_attr, track_col},
         tools_error::ToolError,
     },
     traits::ArgValidate,
-    utils::{
-        greetings2, is_isomatch_merged_gtf, open_file_bufread, print_json_block, require_file,
-        write_command_header,
-    },
+    utils::{greetings2, open_file_bufread, print_json_block, require_file},
 };
 
 impl ArgValidate for RegroupGeneArgs {
@@ -45,7 +43,7 @@ impl ArgValidate for RegroupGeneArgs {
             );
         }
 
-        match is_isomatch_merged_gtf(&self.input) {
+        match IsomHeader::read(&self.input).map(|h| h.is_isomatch_merged()) {
             Ok(true) => {}
             Ok(false) => {
                 error_msg.push_str(&format!(
@@ -192,6 +190,7 @@ fn regroup_gtf(
     let mut done_chroms = HashSet::new();
     let mut chrom = String::new();
     let mut blocks: Vec<TxBlock> = Vec::new();
+    let mut header = IsomHeader::default();
     let mut in_header = true;
     let mut line = String::new();
     let mut line_no = 0usize;
@@ -200,17 +199,13 @@ fn regroup_gtf(
         line_no += 1;
         if line.starts_with('#') {
             if in_header {
-                writer.write_all(line.as_bytes())?;
+                header.add_line(&line);
             }
             line.clear();
             continue;
         }
         if in_header {
-            writeln!(
-                writer,
-                "##ISOM <FORMAT> ID=\"ISOM_GENE_ID\"; Description=\"isomatch merged gene ID (ISOMG_{{n}}) before tools regroup-gene\";"
-            )?;
-            write_command_header(writer)?;
+            write_regroup_header(writer, &mut header)?;
             in_header = false;
         }
 
@@ -315,6 +310,9 @@ fn regroup_gtf(
 
         line.clear();
     }
+    if in_header {
+        write_regroup_header(writer, &mut header)?;
+    }
     write_chrom(writer, &chrom, &mut blocks, &mut gene_line_counts)?;
 
     stats.isom_gene_count = isom_gene_ids.len();
@@ -323,6 +321,15 @@ fn regroup_gtf(
     stats.gene_id_with_multi_gene_lines = gene_line_counts.values().filter(|&&n| n > 1).count();
 
     Ok(gene_ids)
+}
+
+fn write_regroup_header(writer: &mut dyn Write, header: &mut IsomHeader) -> std::io::Result<()> {
+    header.set_format(
+        "ISOM_GENE_ID",
+        "isomatch merged gene ID (ISOMG_{n}) before tools regroup-gene",
+    );
+    header.push_command();
+    header.write(writer)
 }
 
 /// Write the transcripts of one chromosome grouped into genes by (strand, gene_id).

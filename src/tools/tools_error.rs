@@ -15,6 +15,9 @@ pub enum ToolError {
     #[error(transparent)]
     Region(#[from] crate::region::RegionError),
 
+    #[error(transparent)]
+    Header(#[from] crate::header::HeaderError),
+
     #[error("Strand is not correct:{reason}")]
     InvaidStrand { reason: String },
 

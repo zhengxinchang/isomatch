@@ -18,6 +18,7 @@ use clap::ValueEnum;
 pub mod bench;
 pub mod classify;
 pub mod constants;
+pub mod header;
 pub mod index;
 pub mod merge;
 pub mod tools;

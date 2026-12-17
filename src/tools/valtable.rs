@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::{
     ValTableArgs,
+    header::IsomHeader,
     tools::tools_error::ToolError,
     traits::ArgValidate,
     utils::{greetings2, open_file_bufread, print_json_block, require_file},
@@ -65,10 +66,9 @@ pub fn run_valtable(args: &ValTableArgs) -> Result<(), ToolError> {
 
     let default_val = args.default_val.as_deref().unwrap_or("0.0");
 
-    let mut sample_map: HashMap<u32, String> = HashMap::new();
+    let sample_map = IsomHeader::read(&args.query_gtf)?.samples()?;
     let mut projection: HashMap<(String, u32), usize> = HashMap::new();
     let mut isomatch_txids: Vec<String> = Vec::new();
-    let mut is_isom_gtf = false;
 
     info!("Loading merged GTF: {}", args.query_gtf.display());
     let mut reader = open_file_bufread(&args.query_gtf)?;
@@ -77,47 +77,6 @@ pub fn run_valtable(args: &ValTableArgs) -> Result<(), ToolError> {
 
     while reader.read_line(&mut line)? != 0 {
         line_no += 1;
-        if line.starts_with("##ISOM") {
-            is_isom_gtf = true;
-            if line.starts_with("##ISOM <SAMPLE>") {
-                // ##ISOM <SAMPLE> id="S1"; input="path/to/file.gtf.gz";
-                let id_str = parse_kv_quoted(&line, "id");
-                let input_path = parse_kv_quoted(&line, "input");
-                match (id_str, input_path) {
-                    (None, _) => warn!(
-                        "ISOM <SAMPLE> line missing 'id' attribute, skipping: {}",
-                        line.trim_end()
-                    ),
-                    (_, None) => warn!(
-                        "ISOM <SAMPLE> line missing 'input' attribute, skipping: {}",
-                        line.trim_end()
-                    ),
-                    (Some(id_str), Some(input_path)) => {
-                        match id_str.trim_start_matches('S').parse::<u32>() {
-                            Err(_) => warn!(
-                                "ISOM <SAMPLE> line has unparseable file_id '{}', skipping: {}",
-                                id_str,
-                                line.trim_end()
-                            ),
-                            Ok(0) => warn!(
-                                "ISOM <SAMPLE> line has invalid file_id 0, skipping: {}",
-                                line.trim_end()
-                            ),
-                            Ok(file_id) => {
-                                let base_name = PathBuf::from(&input_path)
-                                    .file_name()
-                                    .map(|f| f.to_string_lossy().to_string())
-                                    .unwrap_or(input_path);
-                                sample_map.insert(file_id, base_name);
-                            }
-                        }
-                    }
-                }
-            }
-            line.clear();
-            continue;
-        }
-
         if line.starts_with('#') {
             line.clear();
             continue;
@@ -187,15 +146,6 @@ pub fn run_valtable(args: &ValTableArgs) -> Result<(), ToolError> {
         line.clear();
     }
 
-    if !is_isom_gtf {
-        return Err(ToolError::ReadMergedGTFFailed {
-            reason: format!(
-                "{} has no ISOM headers; is this an isomatch merged GTF?",
-                args.query_gtf.display()
-            ),
-        });
-    }
-
     let n_txs = isomatch_txids.len();
     info!(
         "Loaded {} merged transcripts, {} sample(s) from ISOM headers",
@@ -226,7 +176,7 @@ pub fn run_valtable(args: &ValTableArgs) -> Result<(), ToolError> {
         // Match the source file's base name against ISOM header entries to get file_id.
         let file_id = sample_map
             .iter()
-            .find(|(_, v)| v.as_str() == base_name)
+            .find(|(_, v)| v.file_name == base_name)
             .map(|(k, _)| *k);
 
         let Some(file_id) = file_id else {
@@ -347,9 +297,9 @@ pub fn run_valtable(args: &ValTableArgs) -> Result<(), ToolError> {
 
     let mut merged_gtf_samples: Vec<SampleRecord> = sample_map
         .iter()
-        .map(|(&file_id, file_name)| SampleRecord {
+        .map(|(&file_id, sample)| SampleRecord {
             file_id,
-            file_name: file_name.clone(),
+            file_name: sample.file_name.clone(),
         })
         .collect();
     merged_gtf_samples.sort_by_key(|s| s.file_id);
@@ -375,13 +325,6 @@ pub fn run_valtable(args: &ValTableArgs) -> Result<(), ToolError> {
 }
 
 // Parse a key="value" pair from an ISOM header line.
-fn parse_kv_quoted(line: &str, key: &str) -> Option<String> {
-    let needle = format!("{}=\"", key);
-    let start = line.find(&needle)? + needle.len();
-    let end = line[start..].find('"')? + start;
-    Some(line[start..end].to_string())
-}
-
 // Extract the value of a named attribute from a GTF attribute column string.
 fn extract_gtf_attr(attrs: &str, key: &str) -> String {
     for attr in attrs.split(';') {

@@ -17,13 +17,11 @@ use crate::{
         query_ptir::QueryPTIRManager,
         ref_ptir_manager::RefPTIRManager,
     },
+    header::IsomHeader,
     index::run_index,
     region::{RegionDb, RegionType},
     traits::ArgValidate,
-    utils::{
-        check_index_ready, greetings2, print_json_block, require_file, save_json_block,
-        write_command_header,
-    },
+    utils::{check_index_ready, greetings2, print_json_block, require_file, save_json_block},
 };
 
 use libgtf::fasta::{FaType, FastaReader};
@@ -329,84 +327,35 @@ pub fn class_table_header(writer: &mut dyn Write) -> Result<(), io::Error> {
     )
 }
 
+const CLASSIFY_FORMATS: &[(&str, &str)] = &[
+    (
+        "ISOM_REF_TX_ID",
+        "best matching reference transcript ID for this classified transcript",
+    ),
+    (
+        "ISOM_REF_GENE_ID",
+        "reference gene ID associated with this classified transcript",
+    ),
+    (
+        "ISOM_REF_GENE_NAME",
+        "reference gene name associated with this classified transcript",
+    ),
+    (
+        "ISOM_CATEGORY",
+        "SQANTI3-style structural category assigned by isomatch classify",
+    ),
+    (
+        "ISOM_SUBCATEGORY",
+        "SQANTI3-style structural subcategory assigned by isomatch classify",
+    ),
+];
+
 pub fn update_gtf_header(gtf_writer: &mut dyn Write, args: &ClassifyArgs) -> Result<(), io::Error> {
-    // read args.input and get headers starts with #
-    let mut has_isom_version = false;
-    let mut has_ref_tx_id = false;
-    let mut has_ref_gene_id = false;
-    let mut has_ref_gene_name = false;
-    let mut has_category = false;
-    let mut has_subcategory = false;
-
-    let mut reader = crate::utils::open_file_bufread(&args.input)?;
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 {
-            break;
-        }
-        if !line.starts_with('#') {
-            break;
-        }
-
-        has_isom_version |= line.starts_with("##ISOM <VERSION>");
-        has_ref_tx_id |= line.contains("ID=\"ISOM_REF_TX_ID\"");
-        has_ref_gene_id |= line.contains("ID=\"ISOM_REF_GENE_ID\"");
-        has_ref_gene_name |= line.contains("ID=\"ISOM_REF_GENE_NAME\"");
-        has_category |= line.contains("ID=\"ISOM_CATEGORY\"");
-        has_subcategory |= line.contains("ID=\"ISOM_SUBCATEGORY\"");
-
-        gtf_writer.write_all(line.as_bytes())?;
-        if !line.ends_with('\n') {
-            gtf_writer.write_all(b"\n")?;
-        }
+    let mut header = IsomHeader::read(&args.input)?;
+    header.ensure_version();
+    for (id, desc) in CLASSIFY_FORMATS {
+        header.set_format(id, desc);
     }
-
-    // check if ISOM version exists if not, add
-    if !has_isom_version {
-        writeln!(
-            gtf_writer,
-            "##ISOM <VERSION> version=\"{}\"; program=\"{}\"; schema=\"{}\"",
-            env!("CARGO_PKG_VERSION"),
-            env!("CARGO_PKG_NAME"),
-            crate::constants::ISOM_GTF_SCHEMA
-        )?;
-    }
-
-    // check if headers for ISOM_REF_TX_ID, ISOM_REF_GENE_ID, ISOM_REF_GENE_NAME, ISOM_CATEGORY ISOM_SUBCATEGORY, exists, if not , add.
-    if !has_ref_tx_id {
-        writeln!(
-            gtf_writer,
-            "##ISOM <FORMAT> ID=\"ISOM_REF_TX_ID\"; Description=\"best matching reference transcript ID for this classified transcript\";"
-        )?;
-    }
-    if !has_ref_gene_id {
-        writeln!(
-            gtf_writer,
-            "##ISOM <FORMAT> ID=\"ISOM_REF_GENE_ID\"; Description=\"reference gene ID associated with this classified transcript\";"
-        )?;
-    }
-    if !has_ref_gene_name {
-        writeln!(
-            gtf_writer,
-            "##ISOM <FORMAT> ID=\"ISOM_REF_GENE_NAME\"; Description=\"reference gene name associated with this classified transcript\";"
-        )?;
-    }
-    if !has_category {
-        writeln!(
-            gtf_writer,
-            "##ISOM <FORMAT> ID=\"ISOM_CATEGORY\"; Description=\"SQANTI3-style structural category assigned by isomatch classify\";"
-        )?;
-    }
-    if !has_subcategory {
-        writeln!(
-            gtf_writer,
-            "##ISOM <FORMAT> ID=\"ISOM_SUBCATEGORY\"; Description=\"SQANTI3-style structural subcategory assigned by isomatch classify\";"
-        )?;
-    }
-
-    // append a line about the classify command
-    write_command_header(gtf_writer)?;
-
-    Ok(())
+    header.push_command();
+    header.write(gtf_writer)
 }

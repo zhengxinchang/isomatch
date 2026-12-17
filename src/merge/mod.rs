@@ -1,6 +1,6 @@
 use crate::IndexArgs;
-use crate::constants::ISOM_GTF_SCHEMA;
 use crate::core::ptir::PTIR;
+use crate::header::{IsomHeader, IsomRecord};
 use crate::index::run_index;
 use crate::merge::grouped_ptirs::{GroupedPTIR, write_gene_block};
 use crate::merge::policy::MergePolicyUsed;
@@ -12,7 +12,6 @@ use crate::utils::print_json_block;
 use crate::utils::require_file;
 use crate::utils::save_json_block;
 use crate::utils::warn_missing_seqids;
-use crate::utils::write_command_header;
 use crate::{MergeArgs, traits::ArgValidate};
 use libgtf::gtf::Strand;
 use libgtf::index::{ChromBlockReader, IndexReader, TxBase};
@@ -500,65 +499,51 @@ fn os_str_bytes(value: &std::ffi::OsStr) -> Vec<u8> {
     value.to_string_lossy().as_bytes().to_vec()
 }
 
+const MERGE_FORMATS: &[(&str, &str)] = &[
+    ("ISOM_EXONS", "number of exons for this transcript"),
+    (
+        "ISOM_TX_CNT",
+        "number of merged transcripts in this gene; written on gene lines only",
+    ),
+    (
+        "ISOM_COUNT",
+        "number of source transcripts merged into this output transcript",
+    ),
+    (
+        "ISOM_SAMPLE_CNT",
+        "number of input samples represented in this output transcript",
+    ),
+    (
+        "ISOM_SAMPLE_FREQ",
+        "fraction of input samples represented in this output transcript",
+    ),
+    (
+        "ISOM_SRC",
+        "vertical line separated source transcript records in the form S#:tx_id:gene_id:start:end:tx_type:donor_diff:acceptor_diff:(junction_number,left_offset,right_offset),(junction_number,left_offset,right_offset)... Only junctions with coordinate differences will be shown.",
+    ),
+    (
+        "ISOM_REPR_POLICY",
+        "representative selection policies recorded as SJ_POLICY:TSS_POLICY:TES_POLICY, with NA for non-applicable fields",
+    ),
+];
+
 pub fn add_output_header(bufwriter: &mut dyn Write, args: &MergeArgs) -> AnyResult<()> {
-    // ##ISOM <VERSION> version = 1.0; link = "github.."
-    // ##ISOM <SAMPLE> ID="S1"; Name="xxx.gtf.gz"
-    // ##ISOM <SAMPLE> ID="S2"; Name="xxx.gtf.gz"
-    // ##ISOM <FORMAT> ISOM_COUNT = ""
-    // ##ISOM <FORMAT> ISOM_SRC = ""
-    // ##ISOM <COMMAND> isomatch ...
-
-    let escape = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
-
-    writeln!(
-        bufwriter,
-        "##ISOM <VERSION> version=\"{}\"; program=\"{}\"; schema=\"{}\"",
-        env!("CARGO_PKG_VERSION"),
-        env!("CARGO_PKG_NAME"),
-        ISOM_GTF_SCHEMA
-    )?;
-
+    let mut header = IsomHeader::default();
+    header.ensure_version();
     for (idx, input) in args.inputs.iter().enumerate() {
-        writeln!(
-            bufwriter,
-            "##ISOM <SAMPLE> id=\"S{}\"; input=\"{}\";",
-            idx + 1,
-            escape(&input.to_string_lossy())
-        )?;
+        header.push(IsomRecord::new(
+            "SAMPLE",
+            &[
+                ("id", &format!("S{}", idx + 1)),
+                ("input", &input.to_string_lossy()),
+            ],
+        ));
     }
-
-    writeln!(
-        bufwriter,
-        "##ISOM <FORMAT> ID=\"ISOM_EXONS\"; Description=\"number of exons for this transcript\";"
-    )?;
-
-    writeln!(
-        bufwriter,
-        "##ISOM <FORMAT> ID=\"ISOM_TX_CNT\"; Description=\"number of merged transcripts in this gene; written on gene lines only\";"
-    )?;
-
-    writeln!(
-        bufwriter,
-        "##ISOM <FORMAT> ID=\"ISOM_COUNT\"; Description=\"number of source transcripts merged into this output transcript\";"
-    )?;
-    writeln!(
-        bufwriter,
-        "##ISOM <FORMAT> ID=\"ISOM_SAMPLE_CNT\"; Description=\"number of input samples represented in this output transcript\";"
-    )?;
-    writeln!(
-        bufwriter,
-        "##ISOM <FORMAT> ID=\"ISOM_SAMPLE_FREQ\"; Description=\"fraction of input samples represented in this output transcript\";"
-    )?;
-    writeln!(
-        bufwriter,
-        "##ISOM <FORMAT> ID=\"ISOM_SRC\"; Description=\"vertical line separated source transcript records in the form S#:tx_id:gene_id:start:end:tx_type:donor_diff:acceptor_diff:(junction_number,left_offset,right_offset),(junction_number,left_offset,right_offset)... Only junctions with coordinate differences will be shown.\";"
-    )?;
-    writeln!(
-        bufwriter,
-        "##ISOM <FORMAT> ID=\"ISOM_REPR_POLICY\"; Description=\"representative selection policies recorded as SJ_POLICY:TSS_POLICY:TES_POLICY, with NA for non-applicable fields\";"
-    )?;
-
-    write_command_header(bufwriter)?;
+    for (id, desc) in MERGE_FORMATS {
+        header.set_format(id, desc);
+    }
+    header.push_command();
+    header.write(bufwriter)?;
 
     Ok(())
 }

@@ -8,6 +8,7 @@ use num_format::{Locale, ToFormattedString};
 
 use crate::{
     ChopArgs, ChopMode,
+    header::IsomHeader,
     tools::tools_error::ToolError,
     traits::ArgValidate,
     utils::{greetings2, open_file_bufread, require_file},
@@ -43,6 +44,8 @@ pub fn run_chop(args: &ChopArgs) -> Result<(), ToolError> {
     let keep_attrs = parse_keep_attrs(args.keep_attrs.as_deref(), args.keep_check_case);
 
     info!("Start chop GTF");
+    let mut header = IsomHeader::default();
+    let mut header_written = false;
     let mut line = Vec::new();
     let mut line_no = 0;
     while reader.read_until(b'\n', &mut line)? != 0 {
@@ -56,9 +59,17 @@ pub fn run_chop(args: &ChopArgs) -> Result<(), ToolError> {
         }
 
         if line.starts_with(b"#") {
-            writer.write_all(&line)?;
+            if header_written {
+                writer.write_all(&line)?;
+            } else {
+                header.add_line(&String::from_utf8_lossy(&line));
+            }
             line.clear();
             continue;
+        }
+        if !header_written {
+            write_chop_header(&mut writer, &mut header, args, &keep_attrs)?;
+            header_written = true;
         }
 
         let line_end = if line.ends_with(b"\n") {
@@ -113,19 +124,7 @@ pub fn run_chop(args: &ChopArgs) -> Result<(), ToolError> {
                 .iter()
                 .position(|&b| b == b' ' || b == b'\t' || b == b'=')
                 .unwrap_or(attr.len());
-            let key = &attr[..key_end];
-            let keep = keep_attrs.contains(&normalize_attr_key(key, args.keep_check_case));
-            let is_isom_attr = if args.keep_check_case {
-                key.starts_with(b"ISOM_")
-            } else {
-                key.len() >= 5 && key[..5].eq_ignore_ascii_case(b"ISOM_")
-            };
-            let remove = match args.chop_mode {
-                ChopMode::All => !keep,
-                ChopMode::Isomatch => is_isom_attr && !keep,
-            };
-
-            if remove {
+            if should_remove(&attr[..key_end], args, &keep_attrs) {
                 continue;
             }
 
@@ -144,12 +143,40 @@ pub fn run_chop(args: &ChopArgs) -> Result<(), ToolError> {
         line.clear();
     }
 
+    if !header_written {
+        write_chop_header(&mut writer, &mut header, args, &keep_attrs)?;
+    }
     writer.flush()?;
 
     info!("Chopped GTF saved to: {}", out_path.display());
     info!("Finished!");
 
     Ok(())
+}
+
+/// drop FORMAT records of removed attributes; VERSION and SAMPLE are kept
+fn write_chop_header(
+    writer: &mut dyn Write,
+    header: &mut IsomHeader,
+    args: &ChopArgs,
+    keep_attrs: &HashSet<Vec<u8>>,
+) -> std::io::Result<()> {
+    header.retain_formats(|id| !should_remove(id.as_bytes(), args, keep_attrs));
+    header.push_command();
+    header.write(writer)
+}
+
+fn should_remove(key: &[u8], args: &ChopArgs, keep_attrs: &HashSet<Vec<u8>>) -> bool {
+    let keep = keep_attrs.contains(&normalize_attr_key(key, args.keep_check_case));
+    let is_isom_attr = if args.keep_check_case {
+        key.starts_with(b"ISOM_")
+    } else {
+        key.len() >= 5 && key[..5].eq_ignore_ascii_case(b"ISOM_")
+    };
+    match args.chop_mode {
+        ChopMode::All => !keep,
+        ChopMode::Isomatch => is_isom_attr && !keep,
+    }
 }
 
 fn parse_keep_attrs(keep_attrs: Option<&str>, check_case: bool) -> HashSet<Vec<u8>> {

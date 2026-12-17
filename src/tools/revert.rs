@@ -14,12 +14,10 @@ use serde::Serialize;
 
 use crate::{
     RevertArgs,
+    header::{IsomHeader, IsomSample},
     tools::tools_error::ToolError,
     traits::ArgValidate,
-    utils::{
-        IsomSample, greetings2, is_gzipped, is_isomatch_merged_gtf, open_file_bufread,
-        print_json_block, read_samples, require_file,
-    },
+    utils::{greetings2, is_gzipped, open_file_bufread, print_json_block, require_file},
 };
 
 const MAX_OPEN_FILES: usize = 512;
@@ -50,7 +48,7 @@ impl ArgValidate for RevertArgs {
             has_error = true;
         }
 
-        match is_isomatch_merged_gtf(&self.input) {
+        match IsomHeader::read(&self.input).map(|h| h.is_isomatch_merged()) {
             Ok(true) => {}
             Ok(false) => {
                 error_msg.push_str(&format!(
@@ -87,12 +85,7 @@ pub fn run_revert(args: &RevertArgs) -> Result<(), ToolError> {
     greetings2(&args);
     args.validate();
 
-    let samples = read_samples(&args.input)?;
-    if samples.is_empty() {
-        return Err(ToolError::ReadMergedGTFFailed {
-            reason: "No ##ISOM <SAMPLE> header found".to_string(),
-        });
-    }
+    let samples = IsomHeader::read(&args.input)?.samples()?;
 
     std::fs::create_dir_all(&args.out)?;
 

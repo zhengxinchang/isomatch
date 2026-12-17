@@ -18,14 +18,12 @@ use crate::{
     IndexArgs, MarkArgs,
     classify::query_ptir::QueryPTIRManager,
     core::tx_type::TxType,
+    header::IsomHeader,
     index::run_index,
     region::{RegionDb, RegionType},
     tools::tools_error::ToolError,
     traits::ArgValidate,
-    utils::{
-        check_index_ready, greetings2, open_file_bufread, parse_header_value, print_json_block,
-        require_file, write_command_header,
-    },
+    utils::{check_index_ready, greetings2, open_file_bufread, print_json_block, require_file},
 };
 use libgtf::gtf::Strand;
 
@@ -152,25 +150,24 @@ pub fn run_mark(args: &MarkArgs) -> AnyResult<()> {
     let mut tx_count = 0usize;
     let mut overlapped_tx_count = 0usize;
     let mut missing_in_index_count = 0usize;
-    let mut seen_header_ids: Vec<String> = Vec::new();
+    let mut header = IsomHeader::default();
     let mut header_written = false;
 
     while reader.read_line(&mut line)? != 0 {
         line_no += 1;
         let raw = line.trim_end();
         if raw.is_empty() || raw.starts_with('#') {
-            if raw.starts_with("##ISOM <FORMAT>")
-                && let Some(id) = parse_header_value(raw, "ID")
-            {
-                seen_header_ids.push(id);
+            if !header_written && raw.starts_with('#') {
+                header.add_line(raw);
+            } else {
+                writeln!(gtf_writer, "{raw}")?;
             }
-            writeln!(gtf_writer, "{raw}")?;
             line.clear();
             continue;
         }
 
         if !header_written {
-            write_mark_headers(&mut gtf_writer, &seen_header_ids, gene_db.is_some())?;
+            write_mark_headers(&mut gtf_writer, &mut header, gene_db.is_some())?;
             header_written = true;
         }
 
@@ -266,7 +263,7 @@ pub fn run_mark(args: &MarkArgs) -> AnyResult<()> {
         line.clear();
     }
     if !header_written {
-        write_mark_headers(&mut gtf_writer, &seen_header_ids, gene_db.is_some())?;
+        write_mark_headers(&mut gtf_writer, &mut header, gene_db.is_some())?;
     }
     gtf_writer.flush()?;
     tsv_writer.flush()?;
@@ -329,19 +326,17 @@ fn load_tx_feats(gtf: &Path) -> AnyResult<FxHashMap<(String, String), TxFeat>> {
 
 fn write_mark_headers(
     writer: &mut dyn Write,
-    seen_ids: &[String],
+    header: &mut IsomHeader,
     has_ref_gtf: bool,
 ) -> std::io::Result<()> {
     for (id, desc) in MARK_HEADERS {
-        if (*id == "ISOM_OVLP_GENE" && !has_ref_gtf) || seen_ids.iter().any(|s| s == id) {
+        if *id == "ISOM_OVLP_GENE" && !has_ref_gtf {
             continue;
         }
-        writeln!(
-            writer,
-            "##ISOM <FORMAT> ID=\"{id}\"; Description=\"{desc}\";"
-        )?;
+        header.set_format(id, desc);
     }
-    write_command_header(writer)
+    header.push_command();
+    header.write(writer)
 }
 
 fn format_junc_ca(junc_ca: &[bool]) -> String {
