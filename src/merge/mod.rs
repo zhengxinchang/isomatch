@@ -339,7 +339,11 @@ where
             .collect();
         handles
             .into_iter()
-            .map(|handle| handle.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|p| std::panic::resume_unwind(p))
+            })
             .collect()
     });
 
@@ -894,7 +898,10 @@ mod tests {
         assert_eq!(restore(b"\0T3\0\0G4\0", 1, 2).unwrap(), "55");
         // source IDs without NUL markers are copied as is
         let plain = b"ISOM_SRC \"S1:ISOMT_7:ISOMG_3\";\n";
-        assert_eq!(restore(plain, 5, 5).unwrap(), String::from_utf8_lossy(plain));
+        assert_eq!(
+            restore(plain, 5, 5).unwrap(),
+            String::from_utf8_lossy(plain)
+        );
         assert_eq!(restore(b"", 5, 5).unwrap(), "");
     }
 
