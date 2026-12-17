@@ -1,0 +1,4 @@
+#chrom	start	end	name	score	strand
+chrToy	2418	2422	negative_tss	1	-
+chrToy	8028	8032	positive_tss	1	+
+chrToy	9028	9032	wrong_strand_tss	1	-

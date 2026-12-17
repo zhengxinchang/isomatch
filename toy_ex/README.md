@@ -1,109 +1,97 @@
-# isomatch toy example
+# IsoMatch toy example
 
-- `merge` with 3 input GTF files
-- `classify` of the merged output against a reference annotation
-- automatic indexing, canonical / non-canonical junction handling, terminal shifts, mono-exon matching, antisense, and intergenic cases
+Synthetic data: one 24 kb chromosome, 27 reference transcripts and 62 query
+transcripts across three samples. FASTA indexes are included. TPM values and
+TSS/TES evidence are simulated; no downloads are needed.
 
-## Files
+## Run
 
-| File | Description |
-| --- | --- |
-| `ref.fa.gz` | A 1000 bp toy chromosome named `chrToy`, compressed with BGZF/gzip |
-| `ref.fa.gz.fai`, `ref.fa.gz.gzi` | Random-access indexes created by `samtools faidx` for the compressed FASTA |
-| `ref.gtf.gz` | Reference annotation with multi-exon GeneA/GeneB transcripts and one mono-exon GeneC transcript |
-| `sample1.gtf.gz` | Merge input 1, containing FSM, ISM, mono-exon, and antisense examples |
-| `sample2.gtf.gz` | Merge input 2, containing terminal shift, NIC, NNC, and mono-exon-contained examples |
-| `sample3.gtf.gz` | Merge input 3, containing a 1 bp non-canonical wobble case, far TSS, mono-exon overlap, intron-retention, and intergenic examples |
-
-The GTF inputs are gzip/BGZF-compressed. The commands below automatically create `.isomx` and `.isoms` indexes when needed.
-
-## Merge
-
-Run from the repository root:
+From the repository root:
 
 ```bash
 cargo build --release
-rm -rf toy_ex/out
-mkdir -p toy_ex/out
-
-./target/release/isomatch merge \
-  --ref-fa toy_ex/ref.fa.gz \
-  -o toy_ex/out/toy_merge \
-  toy_ex/sample1.gtf.gz toy_ex/sample2.gtf.gz toy_ex/sample3.gtf.gz
+bash toy_ex/run.sh
 ```
 
-Expected output files:
+All results are written to **`toy_ex/output/`**. Rerunning replaces generated
+outputs, including the two benchmark directories. GTF indexes are built beside
+the inputs automatically. To use a downloaded binary, change `BIN` below or in
+[run.sh](run.sh) to its absolute path.
 
-```text
-toy_ex/out/toy_merge.merged.gtf.gz
-toy_ex/out/toy_merge.track.tsv.gz
-toy_ex/out/toy_merge.present_absent.tsv.gz
-toy_ex/out/toy_merge.merged_info.json
-toy_ex/out/toy_merge.merged_params.json
-```
-
-Expected merge summary:
-
-```json
-{
-  "source_files": 3,
-  "total_tx_cnt": 13,
-  "merged_tx_cnt": 10,
-  "merged_multi_exons_tx_cnt": 5,
-  "merged_mono_exon_tx_cnt": 5,
-  "tss_guide_cnt": 0,
-  "tss_guide_pct": 0.0,
-  "tes_guide_cnt": 0,
-  "tes_guide_pct": 0.0,
-  "source_tx_cnt_per_merged_tx": {
-    "1": 7,
-    "2": 3
-  },
-  "sample_cnt_per_merged_tx": {
-    "1": 8,
-    "2": 2
-  }
-}
-```
-
-## Classify
-
-Classify the merged output:
+To run commands individually, start from the repository root:
 
 ```bash
-./target/release/isomatch classify \
-  --ref-fa toy_ex/ref.fa.gz \
-  --ref-gtf toy_ex/ref.gtf.gz \
-  -o toy_ex/out/toy_classify \
-  toy_ex/out/toy_merge.merged.gtf.gz
+cd toy_ex
+BIN=../target/release/isomatch
+mkdir -p output
+
+# Build an index and merge the three samples.
+"$BIN" index --ref-fa ref.fa.gz sample1.gtf.gz
+"$BIN" merge --ref-fa ref.fa.gz -o output/merged sample{1,2,3}.gtf.gz
+"$BIN" merge --ref-fa ref.fa.gz -o output/guided \
+  --guide-tss tss.bed --guide-tes tes.bed sample{1,2,3}.gtf.gz
+
+# Classify each original sample and the merged catalog.
+for sample in sample1 sample2 sample3; do
+  "$BIN" classify --ref-fa ref.fa.gz --ref-gtf ref.gtf.gz \
+    --guide-tss tss.bed --guide-tes tes.bed \
+    --guide-tss-flank 10 --guide-tes-flank 10 \
+    -o "output/$sample" "$sample.gtf.gz"
+done
+"$BIN" classify --ref-fa ref.fa.gz --ref-gtf ref.gtf.gz \
+  -o output/merged_classify output/merged.merged.gtf.gz
+
+# Mark features and extract simulated TPM values.
+"$BIN" tools mark --ref-fa ref.fa.gz --ref-gtf ref.gtf.gz \
+  -o output/marked sample1.gtf.gz
+"$BIN" tools valtable -m output/merged.merged.gtf.gz \
+  -a TPM -d NA -o output/tpm sample{1,2,3}.gtf.gz
+
+# Restore source structures, regroup genes, and strip ISOM_* attributes.
+"$BIN" tools revert -t output/merged.track.tsv.gz \
+  -o output/reverted output/merged.merged.gtf.gz
+"$BIN" tools regroup-gene -t output/merged.track.tsv.gz \
+  -p output/merged.present_absent.tsv.gz \
+  -o output/regrouped output/merged.merged.gtf.gz
+"$BIN" tools chop -o output/clean output/merged.merged.gtf.gz
+
+# Evaluate both presets; reruns replace the previous benchmark outputs.
+for preset in default junction; do
+  "$BIN" bench --ref-fa ref.fa.gz -g ref.gtf.gz --preset "$preset" \
+    --overwrite -o "output/bench_$preset" sample{1,2,3}.gtf.gz
+done
 ```
 
-Expected output files:
+## Expected results
 
-```text
-toy_ex/out/toy_classify.classification.txt.gz
-toy_ex/out/toy_classify.annotated.gtf.gz
-toy_ex/out/toy_classify.classify_info.json
-toy_ex/out/toy_classify.classify_params.json
-```
+| Command | Main output (`output/` unless noted) | Expected result |
+|---|---|---|
+| `index` | Index and statistics beside `sample1.gtf.gz` | 32 transcripts |
+| `merge` | `merged.merged.gtf.gz`, `.track.tsv.gz`, `.present_absent.tsv.gz` | 62 sources → 45 merged transcripts: 33 multi-exon, 12 mono-exon |
+| `merge` with guides | `guided.merged.gtf.gz` | Positive guide locus: 8000–8400 → 8030–8370; negative locus: 2000–2450 → 2030–2420; opposite-strand control unchanged |
+| `classify` | `sample*.classification.txt.gz`, `merged_classify.classification.txt.gz` and annotated GTFs | Original samples cover all 11 categories; merged output has 45 rows |
+| `tools mark` | `marked.mark.tsv.gz`, `marked.mark.gtf.gz` | 32 transcripts; all four types: `ALL_CA`, `PRT_CA`, `NOT_CA`, `MONO` |
+| `tools valtable` | `tpm.valtable.tsv.gz` | 45 rows × 3 sample columns; the group containing `s1_fsm_refA1` has `7.5`, `0`, `NA` |
+| `tools revert` | `reverted/sample*.gtf.gz` | Restore 32, 21 and 9 source transcripts, including coordinates and source gene IDs; TPM is not restored |
+| `tools regroup-gene` | `regrouped.regrouped.gtf.gz` and companion TSVs | Use source gene IDs; the six isoforms from `shared_source_gene` form one gene |
+| `tools chop` | `clean.chopped.gtf.gz` | Preserve structures and identifiers; remove `ISOM_*` attributes |
+| `bench` | `bench_default/results_summary.tsv`, `bench_junction/results_summary.tsv` | F1 values below, at `w=0` |
 
-Expected classify category counts:
+| Sample | Default F1 | Junction F1 |
+|---|---:|---:|
+| sample1 | 0.576271 | 0.586207 |
+| sample2 | 0.416667 | 0.553191 |
+| sample3 | 0.166667 | 0.285714 |
 
-```json
-{
-  "structural_category_cnt": {
-    "antisense": 1,
-    "full-splice_match": 3,
-    "incomplete-splice_match": 2,
-    "intergenic": 1,
-    "novel_in_catalog": 2,
-    "novel_not_in_catalog": 1
-  }
-}
-```
+Merged classification counts: FSM 25, ISM 5, NIC 4, NNC 3, intergenic 2;
+antisense, genic, genic_intron, fusion, moreJunctions and bad_query_transcript
+have one each. Per-query expected categories and default merge groups are in
+[cases.tsv](cases.tsv).
 
-## Clean Up
+Matching boundaries: acceptor shifts of 2/3 bp merge, 4 bp stays separate;
+TSS/TES shifts of 49/50 bp merge, 51 bp stays separate; mono-exon reciprocal
+overlap of 0.89 stays separate, while 0.90/0.91 merge.
 
-```bash
-rm -rf toy_ex/out
-```
+For `valtable`, the last non-missing value wins when multiple sources from the
+same sample map to one merged transcript; values are not summed. `NA` represents
+an absent transcript or missing TPM. The `guide` row has `1.0`, `1.0`, `NA`.

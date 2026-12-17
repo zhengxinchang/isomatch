@@ -1,0 +1,4 @@
+#chrom	start	end	name	score	strand
+chrToy	2027	2031	negative_tes	1	-
+chrToy	8368	8372	positive_tes	1	+
+chrToy	9368	9372	wrong_strand_tes	1	-

@@ -1,0 +1,8 @@
+/out/
+/output/
+/generate.py
+/__pycache__/
+*.isomx
+*.isoms
+*.index_info.json
+*.index_params.json

@@ -1,0 +1,63 @@
+sample	transcript_id	category	subcategory	merge_group	purpose
+sample1	s1_fsm_refA1	full-splice_match	reference_match	original_fsm	
+sample1	s1_ism_refA1_3prime	incomplete-splice_match	3prime_fragment	s1_ism_refA1_3prime	
+sample1	s1_mono_refC	full-splice_match	mono-exon	original_mono	
+sample1	s1_antisense_geneA	antisense	mono-exon	s1_antisense_geneA	
+sample2	s2_fsm_refA1_shifted_ends	full-splice_match	reference_match	original_fsm	
+sample2	s2_nic_known_junction_combo	novel_in_catalog	combination_of_known_junctions	s2_nic_known_junction_combo	
+sample2	s2_nnc_novel_acceptor	novel_not_in_catalog	at_least_one_novel_splicesite	s2_nnc_novel_acceptor	
+sample2	s2_mono_contained_refA_exon	incomplete-splice_match	mono-exon	s2_mono_contained_refA_exon	
+sample3	s3_nnc_1bp_acceptor_wobble	novel_not_in_catalog	at_least_one_novel_splicesite	s3_fsm_refA1_far_tss	Non-canonical absorption chooses a matching canonical chain before considering source ends
+sample3	s3_fsm_refA1_far_tss	full-splice_match	alternative_5end	s3_fsm_refA1_far_tss	
+sample3	s3_mono_refC_overlap	full-splice_match	mono-exon	original_mono	
+sample3	s3_mono_spans_refA_intron	novel_in_catalog	mono-exon_by_intron_retention	s3_mono_spans_refA_intron	
+sample3	s3_intergenic	intergenic	mono-exon	s3_intergenic	
+sample1	s1_fsm_duplicate	full-splice_match	reference_match	original_fsm	Three source transcripts, two samples; last non-missing TPM wins
+sample1	s1_genic	genic	mono-exon	s1_genic	
+sample1	s1_genic_intron	genic_intron	mono-exon	s1_genic_intron	
+sample1	s1_unstranded	bad_query_transcript	unstranded_transcript	s1_unstranded	
+sample2	s2_far_tes	full-splice_match	alternative_3end	s2_far_tes	
+sample2	s2_far_both	full-splice_match	alternative_3end5end	s2_far_both	
+sample1	s1_negative	full-splice_match	reference_match	negative_guided	
+sample2	s2_negative_shift	full-splice_match	reference_match	negative_guided	
+sample3	s3_negative_far_tss	full-splice_match	alternative_5end	s3_negative_far_tss	
+sample3	s3_negative_far_tes	full-splice_match	alternative_3end	s3_negative_far_tes	
+sample1	s1_5prime	incomplete-splice_match	5prime_fragment	s1_5prime	Distinct isoforms with one source gene ID
+sample1	s1_internal	incomplete-splice_match	internal_fragment	s1_internal	Distinct isoforms with one source gene ID
+sample1	s1_ism_ir	incomplete-splice_match	intron_retention	s1_ism_ir	Distinct isoforms with one source gene ID
+sample1	s1_nic_ir	novel_in_catalog	intron_retention	s1_nic_ir	Distinct isoforms with one source gene ID
+sample1	s1_nic_sites	novel_in_catalog	combination_of_known_splicesites	s1_nic_sites	Distinct isoforms with one source gene ID
+sample1	s1_nnc_ir	novel_not_in_catalog	intron_retention	s1_nnc_ir	Distinct isoforms with one source gene ID
+sample1	s1_fusion	fusion	multi-exon	s1_fusion	
+sample1	s1_more_junctions	moreJunctions	multi-exon	s1_more_junctions	
+sample1	s1_not_canonical	intergenic	multi-exon	s1_not_canonical	
+sample1	s1_guide	full-splice_match	reference_match	guide	
+sample2	s2_guide	full-splice_match	reference_match	guide	
+sample3	s3_guide	full-splice_match	reference_match	guide	Minority ends selected only with same-strand evidence; guide sample has missing TPM
+sample1	s1_wrong_strand	full-splice_match	reference_match	wrong_strand	
+sample2	s2_wrong_strand	full-splice_match	reference_match	wrong_strand	
+sample3	s3_wrong_strand	full-splice_match	reference_match	wrong_strand	Minority ends selected only with same-strand evidence; guide sample has missing TPM
+sample1	s1_wobble_2	full-splice_match	reference_match	wobble_2	
+sample2	s2_wobble_2	novel_not_in_catalog	at_least_one_novel_splicesite	wobble_2	Non-canonical acceptor deviation 2 bp
+sample1	s1_wobble_3	full-splice_match	reference_match	wobble_3	
+sample2	s2_wobble_3	novel_not_in_catalog	at_least_one_novel_splicesite	wobble_3	Non-canonical acceptor deviation 3 bp
+sample1	s1_wobble_4	full-splice_match	reference_match	wobble_4	
+sample2	s2_wobble_4	novel_not_in_catalog	at_least_one_novel_splicesite	s2_wobble_4	Non-canonical acceptor deviation 4 bp
+sample1	s1_tss_49	full-splice_match	reference_match	tss_49	
+sample2	s2_tss_49	full-splice_match	reference_match	tss_49	TSS deviation 49 bp
+sample1	s1_tss_50	full-splice_match	reference_match	tss_50	
+sample2	s2_tss_50	full-splice_match	reference_match	tss_50	TSS deviation 50 bp
+sample1	s1_tss_51	full-splice_match	reference_match	tss_51	
+sample2	s2_tss_51	full-splice_match	alternative_5end	s2_tss_51	TSS deviation 51 bp
+sample1	s1_tes_49	full-splice_match	reference_match	tes_49	
+sample2	s2_tes_49	full-splice_match	reference_match	tes_49	TES deviation 49 bp
+sample1	s1_tes_50	full-splice_match	reference_match	tes_50	
+sample2	s2_tes_50	full-splice_match	reference_match	tes_50	TES deviation 50 bp
+sample1	s1_tes_51	full-splice_match	reference_match	tes_51	
+sample2	s2_tes_51	full-splice_match	alternative_3end	s2_tes_51	TES deviation 51 bp
+sample1	s1_mono_89	full-splice_match	mono-exon	mono_89	
+sample2	s2_mono_89	full-splice_match	mono-exon	s2_mono_89	Reciprocal overlap 89/100
+sample1	s1_mono_90	full-splice_match	mono-exon	mono_90	
+sample2	s2_mono_90	full-splice_match	mono-exon	mono_90	Reciprocal overlap 90/100
+sample1	s1_mono_91	full-splice_match	mono-exon	mono_91	
+sample2	s2_mono_91	full-splice_match	mono-exon	mono_91	Reciprocal overlap 91/100

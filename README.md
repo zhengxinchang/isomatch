@@ -56,7 +56,7 @@ isomatch bench --ref-fa ref.fa -g truth.gtf.gz -o bench_out query1.gtf.gz query2
 
 For `merge` and `classify`, `-o` takes an output prefix; for `bench`, it takes an output directory. The reference FASTA needs a `.fai` index (`samtools faidx ref.fa`).
 
-To try merging and classification with bundled data and expected results, follow the [toy example](toy_ex/README.md). See [examples](docs/examples.md) for common analysis scenarios, from merging and classification to expression matrices and splice-site filtering.
+To try all nine commands with bundled synthetic data, runnable commands and expected results, follow the [toy example](toy_ex/README.md). See [examples](docs/examples.md) for common analysis scenarios, from merging and classification to expression matrices and splice-site filtering.
 
 By default, multi-exon merging uses exact splice-junction matching for canonical transcripts and allows 3 bp donor/acceptor deviations for non-canonical transcripts. Both TSS and TES are used to refine groups, with 50 bp thresholds; mono-exon merging uses a minimum reciprocal overlap of 0.9. See [merge matching parameters](docs/merge.md#stage-4-splice-junction-wobble-matching-core-merge-step) and [terminal refinement](docs/merge.md#stage-5-terminal-refinement) for details.
 
