@@ -4,10 +4,10 @@ use libgtf::index::ISOMX_VERSION;
 use log::warn;
 use serde::Serialize;
 use std::format;
-use std::fs::File;
+use std::fs::{self, File};
 use std::hash::Hash;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use thiserror::Error;
 use xxhash_rust::xxh3::xxh3_128;
@@ -253,4 +253,102 @@ pub fn warn_missing_seqids(reader: &IndexReader) {
     warn!(
         "Those transcripts will not be processed. You may consider redo index step with proper reference genome FASTA."
     );
+}
+
+/// Deletes tracked files and directories on drop unless disarmed.
+/// Only track directories this process created: they are removed recursively.
+pub(crate) struct OutputCleanup {
+    paths: Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
+    armed: bool,
+}
+
+impl OutputCleanup {
+    pub(crate) fn new() -> Self {
+        Self {
+            paths: Vec::new(),
+            dirs: Vec::new(),
+            armed: true,
+        }
+    }
+
+    pub(crate) fn track(&mut self, path: PathBuf) {
+        self.paths.push(path);
+    }
+
+    pub(crate) fn track_dir(&mut self, path: PathBuf) {
+        self.dirs.push(path);
+    }
+
+    pub(crate) fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for OutputCleanup {
+    fn drop(&mut self) {
+        if self.armed {
+            for path in &self.paths {
+                let _ = fs::remove_file(path);
+            }
+            for dir in &self.dirs {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "isomatch-cleanup-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn output_cleanup_removes_files_and_dirs_when_armed() {
+        let root = test_root("armed");
+        let file = root.join("out.txt");
+        let dir = root.join("tmp");
+        fs::write(&file, b"x").unwrap();
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("inner.txt"), b"x").unwrap();
+
+        {
+            let mut cleanup = OutputCleanup::new();
+            cleanup.track(file.clone());
+            cleanup.track_dir(dir.clone());
+        }
+
+        assert!(!file.exists());
+        assert!(!dir.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn output_cleanup_keeps_everything_when_disarmed() {
+        let root = test_root("disarmed");
+        let file = root.join("out.txt");
+        let dir = root.join("tmp");
+        fs::write(&file, b"x").unwrap();
+        fs::create_dir(&dir).unwrap();
+
+        {
+            let mut cleanup = OutputCleanup::new();
+            cleanup.track(file.clone());
+            cleanup.track_dir(dir.clone());
+            cleanup.disarm();
+        }
+
+        assert!(file.exists());
+        assert!(dir.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

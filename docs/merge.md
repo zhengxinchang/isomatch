@@ -258,6 +258,14 @@ zcat merged.track.tsv.gz | awk -F'\t' 'NR>1{print $1"\t"$12}' | sort -u
 
 In `<prefix>.merged_info.json`, `*_pct` values are percentages on a 0-100 scale rounded to four decimal places. `sample_cnt_per_merged_tx` reports the number of merged transcripts for each distinct sample count.
 
+### Threads and temporary files
+
+`--threads` (default 4) sets how many inputs are checked and auto-indexed at once and how many chromosomes are merged at once. Output content, order and IDs do not depend on the thread count. The output is compressed by one thread, so on already-indexed inputs most of the run time can be compression.
+
+Each indexing thread keeps 32 temporary files open, and each merge thread keeps about 2 files open per input. If the run fails with "Too many open files", lower `--threads` or raise the limit with `ulimit -n`.
+
+Chromosomes are merged into uncompressed files under `<prefix>.merge_tmp/`, which is deleted when the run ends, also on error. If the run is killed, remove the directory before running again: merge stops if it already exists.
+
 ---
 
 ## Output GTF Format

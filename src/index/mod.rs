@@ -1,8 +1,4 @@
-use std::{
-    fs::{self, File},
-    io::Write,
-    path::PathBuf,
-};
+use std::{fs::File, io::Write};
 
 use anyhow::{Context, bail};
 use log::{error, info, warn};
@@ -11,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     IndexArgs,
     traits::ArgValidate,
-    utils::{greetings2, print_json_block, require_file, save_json_block},
+    utils::{OutputCleanup, greetings2, print_json_block, require_file, save_json_block},
 };
 pub use anyhow::Result as AnyResult;
 use libgtf::{BuildConfig, BuildEvent, BuildReport, build_index_with_events};
@@ -36,38 +32,6 @@ pub struct IndexStats {
     pub canonical_junction_cnt: u64,
     pub non_canonical_junction_cnt: u64,
     pub canonical_junction_ratio: f64,
-}
-
-struct OutputCleanup {
-    paths: Vec<PathBuf>,
-    armed: bool,
-}
-
-impl OutputCleanup {
-    fn new() -> Self {
-        Self {
-            paths: Vec::new(),
-            armed: true,
-        }
-    }
-
-    fn track(&mut self, path: PathBuf) {
-        self.paths.push(path);
-    }
-
-    fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for OutputCleanup {
-    fn drop(&mut self) {
-        if self.armed {
-            for path in &self.paths {
-                let _ = fs::remove_file(path);
-            }
-        }
-    }
 }
 
 impl From<BuildReport> for IndexStats {

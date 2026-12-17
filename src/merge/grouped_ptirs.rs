@@ -507,7 +507,8 @@ impl GroupedPTIR {
             return Ok(());
         }
 
-        let tx_id = format!("ISOMT_{}", self.tx_id);
+        // ID placeholder, resolved by `merge::restore_ids`
+        let tx_id = format!("ISOMT_\0T{}\0", self.tx_id);
         let exons = self.exons_from_repr();
         let tx_type_members = self
             .all_canonical_ptir_list
@@ -755,7 +756,8 @@ pub fn write_gene_block(
         "gene block must hold transcripts of one gene"
     );
 
-    let gene_id = format!("ISOMG_{}", first.gene_id());
+    // ID placeholder, resolved by `merge::restore_ids`
+    let gene_id = format!("ISOMG_\0G{}\0", first.gene_id());
     let (start, end) = gene_grps
         .iter()
         .fold((first.start(), first.end()), |(start, end), grp| {
@@ -1227,7 +1229,9 @@ mod tests {
             &mut MergeStats::default(),
         )
         .unwrap();
-        String::from_utf8(gtf).unwrap()
+        let mut restored = Vec::new();
+        crate::merge::restore_ids(gtf.as_slice(), &mut restored, 0, 0).unwrap();
+        String::from_utf8(restored).unwrap()
     }
 
     #[test]

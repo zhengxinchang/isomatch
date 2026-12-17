@@ -6,6 +6,7 @@ use crate::merge::grouped_ptirs::{GroupedPTIR, write_gene_block};
 use crate::merge::policy::MergePolicyUsed;
 use crate::merge::policy::merge_tx_cluster;
 use crate::region::{RegionDb, RegionType};
+use crate::utils::OutputCleanup;
 use crate::utils::check_index_ready;
 use crate::utils::greetings2;
 use crate::utils::print_json_block;
@@ -18,12 +19,14 @@ use libgtf::index::{ChromBlockReader, IndexReader, TxBase};
 
 use ids::assign_global_ids;
 use serde::Serialize;
-use std::io::BufWriter;
 use std::io::Write;
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, BufWriter};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
 use std::{
     collections::{BTreeMap, HashSet},
-    fs::File,
+    fs::{self, File},
 };
 
 pub mod grouped_ptirs;
@@ -106,21 +109,35 @@ pub fn run_merge(args: MergeArgs) -> AnyResult<()> {
         "Checking input GTF indexes; missing/corrupted/outdated indexes will be created automatically."
     );
 
+    // index each distinct GTF once, so two threads never write the same index
+    let mut gtfs: Vec<&PathBuf> = Vec::new();
     for gtf in &args.inputs {
-        if !check_index_ready(gtf) {
-            info!("Indexing {}", gtf.display());
-            let mut index_args = IndexArgs {
-                input: gtf.clone(),
-                ref_fa: args.ref_fa.clone(),
-                seqfa: None,
-                out: None,
-                skip_missing_ref_chr: args.skip_missing_ref_chr,
-                quiet: true,
-            };
-            run_index(&mut index_args)
-                .with_context(|| format!("Can not index GTF: {}", gtf.display()))?;
+        if !gtfs.contains(&gtf) {
+            gtfs.push(gtf);
         }
     }
+    run_parallel(
+        gtfs.len(),
+        args.threads,
+        || Ok(()),
+        |_, gtf_idx| {
+            let gtf = gtfs[gtf_idx];
+            if !check_index_ready(gtf) {
+                info!("Indexing {}", gtf.display());
+                let mut index_args = IndexArgs {
+                    input: gtf.clone(),
+                    ref_fa: args.ref_fa.clone(),
+                    seqfa: None,
+                    out: None,
+                    skip_missing_ref_chr: args.skip_missing_ref_chr,
+                    quiet: true,
+                };
+                run_index(&mut index_args)
+                    .with_context(|| format!("Can not index GTF: {}", gtf.display()))?;
+            }
+            Ok(())
+        },
+    )?;
 
     let mut stats = MergeStats {
         source_files: n_inputs as u32,
@@ -136,30 +153,11 @@ pub fn run_merge(args: MergeArgs) -> AnyResult<()> {
     let mut present_absent_path = args.out.clone();
     present_absent_path.add_extension("present_absent.tsv.gz");
 
-    let mut fhs: Vec<IndexReader> = Vec::with_capacity(n_inputs);
-    for (file_id, input_path) in args.inputs.iter().enumerate() {
-        let mut index_path = input_path.clone();
-        index_path.add_extension("isomx");
-
-        let f = File::open(&index_path)
-            .with_context(|| format!("Can not open index: {}", index_path.display()))?;
-
-        let reader = match IndexReader::open(f, file_id) {
-            Ok(reader) => reader,
-            Err(e) => {
-                return Err(anyhow!(
-                    "Can not load index {}: {}, please rebuild the index.",
-                    index_path.display(),
-                    e
-                ));
-            }
-        };
-
+    let fhs = open_index_readers(&args.inputs)?;
+    for reader in &fhs {
         if !reader.missing_seqids().is_empty() {
-            warn_missing_seqids(&reader);
+            warn_missing_seqids(reader);
         }
-
-        fhs.push(reader);
     }
 
     if !args.quiet {
@@ -175,6 +173,8 @@ pub fn run_merge(args: MergeArgs) -> AnyResult<()> {
             }
         }
     }
+    // each merge thread opens its own readers
+    drop(fhs);
 
     // load the guide files if provided
 
@@ -199,16 +199,12 @@ pub fn run_merge(args: MergeArgs) -> AnyResult<()> {
     };
 
     let f = File::create(&gtf_out_path)?;
-    let mut bufwriter: Box<dyn Write> =
-        Box::new(BufWriter::new(GzEncoder::new(f, Compression::default())));
+    let mut bufwriter = BufWriter::new(GzEncoder::new(f, Compression::default()));
     add_output_header(&mut bufwriter, &args)?;
 
     let track_out_path = PathBuf::from(format!("{}.track.tsv.gz", args.out.display()));
     let track_f = File::create(&track_out_path)?;
-    let mut track_bufwriter: Box<dyn Write> = Box::new(BufWriter::new(GzEncoder::new(
-        track_f,
-        Compression::default(),
-    )));
+    let mut track_bufwriter = BufWriter::new(GzEncoder::new(track_f, Compression::default()));
     writeln!(
         track_bufwriter,
         "merged_tx_id\tmerged_gene_id\tmerged_start\tmerged_end\tmerged_strand\tmerged_exon_num\tjunction_policy\ttss_policy\ttes_policy\tsrc_tx_count_in_merged_group\tsrc_tx_id\tsrc_gene_id\ttotal_donor_diff\ttotal_acceptor_diff\tjunction_diff\tsrc_file_name"
@@ -216,8 +212,7 @@ pub fn run_merge(args: MergeArgs) -> AnyResult<()> {
 
     // init present_absent writer
     let f = File::create(&present_absent_path)?;
-    let mut present_absent_writer: Box<BufWriter<GzEncoder<File>>> =
-        Box::new(BufWriter::new(GzEncoder::new(f, Compression::default())));
+    let mut present_absent_writer = BufWriter::new(GzEncoder::new(f, Compression::default()));
     present_absent_writer.write_all(
         b"merged_tx_id\tmerged_gene_id\tmerged_exon_num\tsrc_tx_count_in_merged_group",
     )?;
@@ -227,88 +222,59 @@ pub fn run_merge(args: MergeArgs) -> AnyResult<()> {
     }
     present_absent_writer.write_all(b"\n")?;
 
-    // get chromsome names and get chromblockreader from all indexxreader, for each chromsome do:
-    let mut global_gene_id = 0u32;
-    let mut global_tx_id = 0u32;
-    for chrom_name in &chrom_names {
-        if !args.quiet {
-            info!("Merging chromosome {}", chrom_name);
-        }
-        let mut chrom_block_readers: Vec<ChromBlockReader> = Vec::new();
-        for reader in &mut fhs {
-            if !reader.contains_chromosome(chrom_name) {
-                continue;
-            }
-            chrom_block_readers.push(reader.get_chromosome_reader(chrom_name)?);
-        }
+    // per-chromosome intermediate files; removed on success and on error
+    let mut tmp_dir = args.out.clone();
+    tmp_dir.add_extension("merge_tmp");
+    fs::create_dir(&tmp_dir).with_context(|| {
+        format!(
+            "Can not create temporary directory {}; remove it if it is left over from an earlier run",
+            tmp_dir.display()
+        )
+    })?;
+    let mut tmp_cleanup = OutputCleanup::new();
+    tmp_cleanup.track_dir(tmp_dir.clone());
 
-        // k-way merge, build super cluster
-
-        let mut kway_merger = KwayMerger::new(chrom_block_readers)?;
-
-        let mut super_cluster: Vec<PTIR> = Vec::new();
-
-        let first_ptir = match kway_merger.try_next()? {
-            Some(ptir) => ptir,
-            None => continue,
-        };
-
-        let mut cluster_max_end = first_ptir.end;
-        super_cluster.push(first_ptir);
-
-        while let Some(ptir) = kway_merger.try_next()? {
-            if ptir.start <= cluster_max_end {
-                cluster_max_end = cluster_max_end.max(ptir.end);
-                super_cluster.push(ptir);
-                continue;
-            }
-
-            process_super_cluster(
-                chrom_name,
-                &mut super_cluster,
-                &mut global_gene_id,
-                &mut global_tx_id,
-                &mut stats,
+    // merge chromosomes in parallel, each with local gene/tx IDs starting from 1
+    let chrom_results = run_parallel(
+        chrom_names.len(),
+        args.threads,
+        || open_index_readers(&args.inputs),
+        |readers, chrom_idx| {
+            merge_one_chrom(
+                chrom_idx,
+                &chrom_names[chrom_idx],
+                readers,
+                &tmp_dir,
                 &args,
                 &input_file_names,
-                bufwriter.as_mut(),
-                track_bufwriter.as_mut(),
-                present_absent_writer.as_mut(),
                 &guide_tss_index,
                 &guide_tes_index,
-            )?;
+            )
+        },
+    )?;
 
-            super_cluster.clear();
-            cluster_max_end = ptir.end;
-            super_cluster.push(ptir);
+    // concatenate in chromosome order, shifting local IDs by the counts of earlier chromosomes
+    let mut gene_offset = 0u32;
+    let mut tx_offset = 0u32;
+    for (chrom_idx, chrom_result) in chrom_results.into_iter().enumerate() {
+        for (ext, writer) in [
+            ("gtf", &mut bufwriter),
+            ("track", &mut track_bufwriter),
+            ("pa", &mut present_absent_writer),
+        ] {
+            let tmp_path = chrom_tmp_path(&tmp_dir, chrom_idx, ext);
+            let reader = BufReader::new(File::open(&tmp_path)?);
+            restore_ids(reader, writer, gene_offset, tx_offset)
+                .with_context(|| format!("Can not read {}", tmp_path.display()))?;
         }
-
-        // process the last super cluster
-        // global_scluster_id += 1;
-        process_super_cluster(
-            chrom_name,
-            &mut super_cluster,
-            &mut global_gene_id,
-            &mut global_tx_id,
-            &mut stats,
-            &args,
-            &input_file_names,
-            bufwriter.as_mut(),
-            track_bufwriter.as_mut(),
-            present_absent_writer.as_mut(),
-            &guide_tss_index,
-            &guide_tes_index,
-        )?;
-
-        // report to unified GTF
+        gene_offset += chrom_result.n_genes;
+        tx_offset += chrom_result.n_txs;
+        stats.absorb(chrom_result.stats);
     }
 
-    bufwriter.flush()?;
-    drop(bufwriter);
-    track_bufwriter.flush()?;
-    drop(track_bufwriter);
-    present_absent_writer.flush()?;
-    drop(present_absent_writer);
+    finish_gz(bufwriter)?;
+    finish_gz(track_bufwriter)?;
+    finish_gz(present_absent_writer)?;
 
     stats.finalize();
     if !args.quiet {
@@ -332,6 +298,257 @@ pub fn run_merge(args: MergeArgs) -> AnyResult<()> {
         info!("Finished!");
     }
     Ok(())
+}
+
+/// Run `task(state, idx)` for idx in 0..n_tasks on up to `threads` threads; each thread
+/// builds its own `state` with `init`. Results come back in task order. After a failure,
+/// threads take no new tasks; the error is returned once all threads have finished.
+fn run_parallel<S, T, I, F>(n_tasks: usize, threads: usize, init: I, task: F) -> AnyResult<Vec<T>>
+where
+    T: Send,
+    I: Fn() -> AnyResult<S> + Sync,
+    F: Fn(&mut S, usize) -> AnyResult<T> + Sync,
+{
+    let next_task = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let worker = || -> AnyResult<Vec<(usize, T)>> {
+        let mut state = init()?;
+        let mut done = Vec::new();
+        while !failed.load(Ordering::Relaxed) {
+            let idx = next_task.fetch_add(1, Ordering::Relaxed);
+            if idx >= n_tasks {
+                break;
+            }
+            done.push((idx, task(&mut state, idx)?));
+        }
+        Ok(done)
+    };
+
+    let per_worker: Vec<AnyResult<Vec<(usize, T)>>> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads.min(n_tasks))
+            .map(|_| {
+                scope.spawn(|| {
+                    let result = worker();
+                    if result.is_err() {
+                        failed.store(true, Ordering::Relaxed);
+                    }
+                    result
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .collect()
+    });
+
+    let mut results: Vec<Option<T>> = (0..n_tasks).map(|_| None).collect();
+    for worker_result in per_worker {
+        for (idx, value) in worker_result? {
+            results[idx] = Some(value);
+        }
+    }
+    Ok(results
+        .into_iter()
+        .map(|value| value.expect("every task runs when no thread fails"))
+        .collect())
+}
+
+fn open_index_readers(inputs: &[PathBuf]) -> AnyResult<Vec<IndexReader>> {
+    let mut fhs: Vec<IndexReader> = Vec::with_capacity(inputs.len());
+    for (file_id, input_path) in inputs.iter().enumerate() {
+        let mut index_path = input_path.clone();
+        index_path.add_extension("isomx");
+
+        let f = File::open(&index_path)
+            .with_context(|| format!("Can not open index: {}", index_path.display()))?;
+
+        let reader = match IndexReader::open(f, file_id) {
+            Ok(reader) => reader,
+            Err(e) => {
+                return Err(anyhow!(
+                    "Can not load index {}: {}, please rebuild the index.",
+                    index_path.display(),
+                    e
+                ));
+            }
+        };
+
+        fhs.push(reader);
+    }
+    Ok(fhs)
+}
+
+fn chrom_tmp_path(tmp_dir: &Path, chrom_idx: usize, ext: &str) -> PathBuf {
+    tmp_dir.join(format!("{chrom_idx}.{ext}"))
+}
+
+fn finish_gz(writer: BufWriter<GzEncoder<File>>) -> std::io::Result<()> {
+    writer
+        .into_inner()
+        .map_err(std::io::IntoInnerError::into_error)?
+        .finish()?;
+    Ok(())
+}
+
+struct ChromResult {
+    n_genes: u32,
+    n_txs: u32,
+    stats: MergeStats,
+}
+
+/// Merge one chromosome into `<tmp_dir>/<chrom_idx>.{gtf,track,pa}`, with gene/tx IDs
+/// written as local-ID placeholders (see `restore_ids`).
+#[allow(clippy::too_many_arguments)]
+fn merge_one_chrom(
+    chrom_idx: usize,
+    chrom_name: &str,
+    fhs: &mut [IndexReader],
+    tmp_dir: &Path,
+    args: &MergeArgs,
+    input_file_names: &[Vec<u8>],
+    guide_tss_index: &Option<RegionDb>,
+    guide_tes_index: &Option<RegionDb>,
+) -> AnyResult<ChromResult> {
+    if !args.quiet {
+        info!("Merging chromosome {}", chrom_name);
+    }
+    let tmp_writer = |ext: &str| -> std::io::Result<BufWriter<File>> {
+        Ok(BufWriter::new(File::create(chrom_tmp_path(
+            tmp_dir, chrom_idx, ext,
+        ))?))
+    };
+    let mut bufwriter = tmp_writer("gtf")?;
+    let mut track_bufwriter = tmp_writer("track")?;
+    let mut present_absent_writer = tmp_writer("pa")?;
+
+    let mut stats = MergeStats::default();
+    let mut global_gene_id = 0u32;
+    let mut global_tx_id = 0u32;
+
+    let mut chrom_block_readers: Vec<ChromBlockReader> = Vec::new();
+    for reader in fhs.iter_mut() {
+        if !reader.contains_chromosome(chrom_name) {
+            continue;
+        }
+        chrom_block_readers.push(reader.get_chromosome_reader(chrom_name)?);
+    }
+
+    // k-way merge, build super cluster
+
+    let mut kway_merger = KwayMerger::new(chrom_block_readers)?;
+
+    let mut super_cluster: Vec<PTIR> = Vec::new();
+
+    if let Some(first_ptir) = kway_merger.try_next()? {
+        let mut cluster_max_end = first_ptir.end;
+        super_cluster.push(first_ptir);
+
+        while let Some(ptir) = kway_merger.try_next()? {
+            if ptir.start <= cluster_max_end {
+                cluster_max_end = cluster_max_end.max(ptir.end);
+                super_cluster.push(ptir);
+                continue;
+            }
+
+            process_super_cluster(
+                chrom_name,
+                &mut super_cluster,
+                &mut global_gene_id,
+                &mut global_tx_id,
+                &mut stats,
+                args,
+                input_file_names,
+                &mut bufwriter,
+                &mut track_bufwriter,
+                &mut present_absent_writer,
+                guide_tss_index,
+                guide_tes_index,
+            )?;
+
+            super_cluster.clear();
+            cluster_max_end = ptir.end;
+            super_cluster.push(ptir);
+        }
+
+        // process the last super cluster
+        process_super_cluster(
+            chrom_name,
+            &mut super_cluster,
+            &mut global_gene_id,
+            &mut global_tx_id,
+            &mut stats,
+            args,
+            input_file_names,
+            &mut bufwriter,
+            &mut track_bufwriter,
+            &mut present_absent_writer,
+            guide_tss_index,
+            guide_tes_index,
+        )?;
+    }
+
+    // flush explicitly: a write error at drop would be silently lost
+    bufwriter.flush()?;
+    track_bufwriter.flush()?;
+    present_absent_writer.flush()?;
+
+    Ok(ChromResult {
+        n_genes: global_gene_id,
+        n_txs: global_tx_id,
+        stats,
+    })
+}
+
+/// Copy `reader` to `writer`, replacing each ID placeholder `\0G<n>\0` / `\0T<n>\0`
+/// (written by `write_gene_block` / `write_gtf_block`) with `n + gene_offset` / `n + tx_offset`.
+/// NUL never occurs in GTF text, so source IDs such as `ISOMT_1` in ISOM_SRC are left untouched.
+pub(crate) fn restore_ids(
+    mut reader: impl BufRead,
+    writer: &mut dyn Write,
+    gene_offset: u32,
+    tx_offset: u32,
+) -> std::io::Result<()> {
+    let invalid = |msg: String| std::io::Error::new(std::io::ErrorKind::InvalidData, msg);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        if reader.read_until(0, &mut buf)? == 0 {
+            return Ok(());
+        }
+        let Some((&0, text)) = buf.split_last() else {
+            // tail without a placeholder
+            return writer.write_all(&buf);
+        };
+        writer.write_all(text)?;
+
+        buf.clear();
+        reader.read_until(0, &mut buf)?;
+        let Some((&0, marker)) = buf.split_last() else {
+            return Err(invalid("truncated ID placeholder".to_string()));
+        };
+        let (offset, digits) = match marker.split_first() {
+            Some((b'G', digits)) => (gene_offset, digits),
+            Some((b'T', digits)) => (tx_offset, digits),
+            _ => {
+                return Err(invalid(format!(
+                    "invalid ID placeholder: {:?}",
+                    String::from_utf8_lossy(marker)
+                )));
+            }
+        };
+        let id = std::str::from_utf8(digits)
+            .ok()
+            .and_then(|digits| digits.parse::<u32>().ok())
+            .and_then(|id| id.checked_add(offset))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "invalid ID placeholder: {:?}",
+                    String::from_utf8_lossy(marker)
+                ))
+            })?;
+        write!(writer, "{id}")?;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -603,6 +820,35 @@ impl MergeStats {
             .or_insert(0) += 1;
     }
 
+    /// Add the counts of one chromosome; `source_files` and the percentages are set by the caller.
+    fn absorb(&mut self, other: MergeStats) {
+        let MergeStats {
+            source_files: _,
+            total_tx_cnt,
+            merged_tx_cnt,
+            merged_multi_exons_tx_cnt,
+            merged_mono_exon_tx_cnt,
+            tss_guide_cnt,
+            tss_guide_pct: _,
+            tes_guide_cnt,
+            tes_guide_pct: _,
+            source_tx_cnt_per_merged_tx,
+            sample_cnt_per_merged_tx,
+        } = other;
+        self.total_tx_cnt += total_tx_cnt;
+        self.merged_tx_cnt += merged_tx_cnt;
+        self.merged_multi_exons_tx_cnt += merged_multi_exons_tx_cnt;
+        self.merged_mono_exon_tx_cnt += merged_mono_exon_tx_cnt;
+        self.tss_guide_cnt += tss_guide_cnt;
+        self.tes_guide_cnt += tes_guide_cnt;
+        for (key, cnt) in source_tx_cnt_per_merged_tx {
+            *self.source_tx_cnt_per_merged_tx.entry(key).or_insert(0) += cnt;
+        }
+        for (key, cnt) in sample_cnt_per_merged_tx {
+            *self.sample_cnt_per_merged_tx.entry(key).or_insert(0) += cnt;
+        }
+    }
+
     fn finalize(&mut self) {
         if self.merged_tx_cnt == 0 {
             self.tss_guide_pct = 0.0;
@@ -616,5 +862,47 @@ impl MergeStats {
         self.tes_guide_pct =
             (self.tes_guide_cnt as f64 * 100.0 / self.merged_tx_cnt as f64 * 10000.0).round()
                 / 10000.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::restore_ids;
+
+    fn restore(input: &[u8], gene_offset: u32, tx_offset: u32) -> std::io::Result<String> {
+        let mut out = Vec::new();
+        restore_ids(input, &mut out, gene_offset, tx_offset)?;
+        Ok(String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn restore_ids_applies_offsets() {
+        let input = b"gene_id \"ISOMG_\0G1\0\"; transcript_id \"ISOMT_\0T2\0\";\n";
+        assert_eq!(
+            restore(input, 10, 100).unwrap(),
+            "gene_id \"ISOMG_11\"; transcript_id \"ISOMT_102\";\n"
+        );
+        assert_eq!(
+            restore(input, 0, 0).unwrap(),
+            "gene_id \"ISOMG_1\"; transcript_id \"ISOMT_2\";\n"
+        );
+    }
+
+    #[test]
+    fn restore_ids_handles_adjacent_placeholders_and_plain_text() {
+        assert_eq!(restore(b"\0T3\0\0G4\0", 1, 2).unwrap(), "55");
+        // source IDs without NUL markers are copied as is
+        let plain = b"ISOM_SRC \"S1:ISOMT_7:ISOMG_3\";\n";
+        assert_eq!(restore(plain, 5, 5).unwrap(), String::from_utf8_lossy(plain));
+        assert_eq!(restore(b"", 5, 5).unwrap(), "");
+    }
+
+    #[test]
+    fn restore_ids_rejects_bad_placeholders() {
+        assert!(restore(b"ISOMT_\0T12", 0, 0).is_err()); // truncated
+        assert!(restore(b"ISOMT_\0X1\0", 0, 0).is_err()); // unknown kind
+        assert!(restore(b"ISOMT_\0T\0", 0, 0).is_err()); // no digits
+        assert!(restore(b"ISOMT_\0T1a\0", 0, 0).is_err()); // not a number
+        assert!(restore(b"ISOMT_\0T4294967295\0", 0, 1).is_err()); // overflow
     }
 }

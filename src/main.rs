@@ -413,6 +413,16 @@ pub struct MergeArgs {
     pub unassigned_group_min_overlap: u64,
 
     #[clap(
+        long = "threads",
+        help_heading = "Other",
+        help = "Number of threads for auto indexing and per-chromosome merge. Each indexing thread opens 32 temporary files and each merge thread opens about 2 files per input; lower this or raise `ulimit -n` if the open-file limit is reached",
+        default_value_t = 4,
+        value_name = "INT",
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
+    )]
+    pub threads: usize,
+
+    #[clap(
         short= 'q',
         long = "quiet",
         help_heading = "Other",

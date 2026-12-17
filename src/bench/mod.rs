@@ -331,6 +331,7 @@ fn bench_merge_args(
         tes_policy: MergePolicyArg::Major,
         gene_assign_min_overlap: 80,
         unassigned_group_min_overlap: 20,
+        threads: 1,
         quiet: true,
     }
 }
