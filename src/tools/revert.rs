@@ -48,15 +48,22 @@ impl ArgValidate for RevertArgs {
             has_error = true;
         }
 
-        match IsomHeader::read(&self.input).map(|h| h.is_isomatch_merged()) {
-            Ok(true) => {}
-            Ok(false) => {
+        match IsomHeader::read(&self.input) {
+            Ok(header) if !header.is_isomatch_merged() => {
                 error_msg.push_str(&format!(
-                    "\nInput has no matching ISOM schema header: {:?}",
+                    "\nInput is not an isomatch merged GTF (no ##ISOM <VERSION> with matching schema or no ##ISOM <SAMPLE> header): {:?}",
                     self.input
                 ));
                 has_error = true;
             }
+            Ok(header) if !header.has_format("ISOM_SRC") => {
+                error_msg.push_str(&format!(
+                    "\nInput has no ISOM_SRC (e.g. produced by merge --chop or tools chop); revert requires ISOM_SRC: {:?}",
+                    self.input
+                ));
+                has_error = true;
+            }
+            Ok(_) => {}
             Err(err) => {
                 error_msg.push_str(&format!(
                     "\nCan not inspect input GTF header {:?}: {}",

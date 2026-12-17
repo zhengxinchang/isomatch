@@ -47,7 +47,7 @@ impl ArgValidate for RegroupGeneArgs {
             Ok(true) => {}
             Ok(false) => {
                 error_msg.push_str(&format!(
-                    "\nInput has no matching ISOM schema header: {:?}",
+                    "\nInput is not an isomatch merged GTF (no ##ISOM <VERSION> with matching schema or no ##ISOM <SAMPLE> header): {:?}",
                     self.input
                 ));
                 has_error = true;

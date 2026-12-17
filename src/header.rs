@@ -150,10 +150,17 @@ impl IsomHeader {
             .retain(|r| r.tag != "FORMAT" || r.get("ID").is_none_or(|id| keep(&id)));
     }
 
-    /// true if a VERSION record carries the schema of this program
+    /// true if a VERSION record carries the schema of this program and SAMPLE records exist;
+    /// only merge writes SAMPLE records, other commands keep them from their input
     pub fn is_isomatch_merged(&self) -> bool {
         self.iter("VERSION")
             .any(|r| r.get("schema").as_deref() == Some(ISOM_GTF_SCHEMA))
+            && self.iter("SAMPLE").next().is_some()
+    }
+
+    pub fn has_format(&self, id: &str) -> bool {
+        self.iter("FORMAT")
+            .any(|r| r.get("ID").as_deref() == Some(id))
     }
 
     /// file_id -> sample from SAMPLE records; errors on a missing, malformed or duplicated record
@@ -304,6 +311,8 @@ mod tests {
             HeaderError::DuplicatedSampleId { .. }
         ));
         assert!(!header_of(&["##ISOM <VERSION> schema=\"0\""]).is_isomatch_merged());
+        // e.g. classify output of a plain GTF: VERSION without SAMPLE
+        assert!(!header_of(&["##ISOM <VERSION> schema=\"1\""]).is_isomatch_merged());
     }
 
     #[test]
@@ -313,8 +322,10 @@ mod tests {
             "##ISOM <FORMAT> ID=\"keep_me\"; Description=\"b\";",
             "##ISOM <SAMPLE> id=\"S1\"; input=\"a\";",
         ]);
+        assert!(header.has_format("ISOM_A"));
         header.retain_formats(|id| !id.starts_with("ISOM_"));
         assert_eq!(header.iter("FORMAT").count(), 1);
+        assert!(!header.has_format("ISOM_A") && header.has_format("keep_me"));
         assert_eq!(header.iter("SAMPLE").count(), 1);
     }
 

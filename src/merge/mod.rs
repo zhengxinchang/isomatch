@@ -540,6 +540,9 @@ pub fn add_output_header(bufwriter: &mut dyn Write, args: &MergeArgs) -> AnyResu
         ));
     }
     for (id, desc) in MERGE_FORMATS {
+        if *id == "ISOM_SRC" && args.chop {
+            continue;
+        }
         header.set_format(id, desc);
     }
     header.push_command();
